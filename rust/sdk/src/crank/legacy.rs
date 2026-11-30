@@ -1,3 +1,10 @@
+//! Legacy magic-program cranks (deprecated in favour of [`super::hydra`]).
+//!
+//! **Deprecated:** verifying a crank by checking that the crank signer PDA
+//! (`crank_signer_pda(authority)`, seed `b"crank-executor"`) signed the
+//! instruction. Use `crank::hydra::require_hydra_crank` with the instructions
+//! sysvar instead.
+
 #![allow(deprecated)]
 
 pub use magicblock_magic_program_api::args::ScheduleTaskArgs;
@@ -89,7 +96,7 @@ impl<'a> CancelCrankCpi<'a> {
     }
 
     pub fn invoke(&self) -> solana_program::entrypoint_deprecated::ProgramResult {
-        let accounts = [self.authority, self.task_context];
+        let accounts = [self.authority.clone(), self.task_context.clone()];
         invoke(&self.instruction(), &accounts)
     }
 
@@ -97,7 +104,7 @@ impl<'a> CancelCrankCpi<'a> {
         &self,
         signers_seeds: &[&[&[u8]]],
     ) -> solana_program::entrypoint_deprecated::ProgramResult {
-        let accounts = [self.authority, self.task_context];
+        let accounts = [self.authority.clone(), self.task_context.clone()];
         invoke_signed(&self.instruction(), &accounts, signers_seeds)
     }
 }
