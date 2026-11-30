@@ -96,7 +96,7 @@ impl<'a> CancelCrankCpi<'a> {
     }
 
     pub fn invoke(&self) -> solana_program::entrypoint_deprecated::ProgramResult {
-        let accounts = [self.authority, self.task_context];
+        let accounts = [self.authority.clone(), self.task_context.clone()];
         invoke(&self.instruction(), &accounts)
     }
 
@@ -104,7 +104,7 @@ impl<'a> CancelCrankCpi<'a> {
         &self,
         signers_seeds: &[&[&[u8]]],
     ) -> solana_program::entrypoint_deprecated::ProgramResult {
-        let accounts = [self.authority, self.task_context];
+        let accounts = [self.authority.clone(), self.task_context.clone()];
         invoke_signed(&self.instruction(), &accounts, signers_seeds)
     }
 }

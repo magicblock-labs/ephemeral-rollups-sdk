@@ -12,9 +12,10 @@
 //! for magic-program cranks and cannot be used with Hydra (Hydra rejects signer
 //! metas in scheduled instructions).
 
-use solana_program::{program_error::ProgramError, sysvar::instructions};
-
-use crate::compat::{self, AsModern, Compat};
+use solana_program::{
+    account_info::AccountInfo, entrypoint::ProgramResult, program_error::ProgramError,
+    pubkey::Pubkey, sysvar::instructions,
+};
 
 /// Returns the crank that triggered the current instruction, or `None` if the
 /// instruction is not executed by a Hydra crank at `position`.
@@ -30,12 +31,11 @@ use crate::compat::{self, AsModern, Compat};
 /// Fails if `instructions_sysvar` is not the instructions sysvar or if the
 /// instruction is not top-level (invoked through CPI).
 pub fn hydra_crank_caller(
-    instructions_sysvar: &compat::AccountInfo,
+    instructions_sysvar: &AccountInfo,
     position: u16,
-) -> Result<Option<compat::Pubkey>, compat::ProgramError> {
-    hydra_crank_caller_modern(instructions_sysvar.as_modern(), position)
-        .map(|crank| crank.map(|c| solana_address::Address::new_from_array(c).compat()))
-        .map_err(Compat::compat)
+) -> Result<Option<Pubkey>, ProgramError> {
+    hydra_crank_caller_modern(instructions_sysvar, position)
+        .map(|crank| crank.map(Pubkey::new_from_array))
 }
 
 /// Fails unless the current instruction is the scheduled instruction at
@@ -50,20 +50,15 @@ pub fn hydra_crank_caller(
 /// [`find_base_crank_pda`](super::hydra::find_base_crank_pda) or
 /// [`find_ephemeral_crank_pda`](super::hydra::find_ephemeral_crank_pda).
 pub fn require_hydra_crank(
-    instructions_sysvar: &compat::AccountInfo,
-    expected_crank: &compat::Pubkey,
+    instructions_sysvar: &AccountInfo,
+    expected_crank: &Pubkey,
     position: u16,
-) -> compat::ProgramResult {
-    require_hydra_crank_modern(
-        instructions_sysvar.as_modern(),
-        expected_crank.as_modern().as_array(),
-        position,
-    )
-    .compat()
+) -> ProgramResult {
+    require_hydra_crank_modern(instructions_sysvar, expected_crank.as_array(), position)
 }
 
 fn hydra_crank_caller_modern(
-    instructions_sysvar: &solana_program::account_info::AccountInfo,
+    instructions_sysvar: &AccountInfo,
     position: u16,
 ) -> Result<Option<[u8; 32]>, ProgramError> {
     if instructions_sysvar.key != &instructions::ID {
@@ -75,7 +70,7 @@ fn hydra_crank_caller_modern(
 }
 
 fn require_hydra_crank_modern(
-    instructions_sysvar: &solana_program::account_info::AccountInfo,
+    instructions_sysvar: &AccountInfo,
     expected_crank: &[u8; 32],
     position: u16,
 ) -> Result<(), ProgramError> {
