@@ -15,6 +15,15 @@ use crate::{consts::BUFFER, types::DelegateConfig, utils::close_pda_acc};
 /// Maximum amount by which one instruction may grow an account.
 pub const DELEGATE_BUFFER_GROWTH_STEP: usize = 10 * 1024;
 
+/// Accounts used to create or grow the temporary delegation buffer.
+pub struct PrepareDelegateBufferAccounts<'a> {
+    pub payer: &'a AccountView,
+    pub pda: &'a AccountView,
+    pub owner_program: &'a AccountView,
+    pub buffer: &'a mut AccountView,
+    pub system_program: &'a AccountView,
+}
+
 /// Find the bump for a buffer PDA using the pinocchio PDA derivation.
 fn find_buffer_pda_bump(pda_key: &[u8], owner_program: &Address) -> u8 {
     let (_, bump) = find_program_address(&[BUFFER, pda_key], owner_program);
@@ -24,27 +33,31 @@ fn find_buffer_pda_bump(pda_key: &[u8], owner_program: &Address) -> u8 {
 /// Creates or grows the canonical delegation buffer by one runtime-permitted
 /// step. Call this from separate owner-program instructions until the buffer
 /// has the same data length as the account being delegated.
-pub fn prepare_delegate_buffer(accounts: &mut [AccountView]) -> ProgramResult {
-    let [payer, pda_acc, owner_program, buffer_acc, _system_program] = accounts else {
-        return Err(ProgramError::NotEnoughAccountKeys);
-    };
+pub fn prepare_delegate_buffer(accounts: PrepareDelegateBufferAccounts<'_>) -> ProgramResult {
+    let PrepareDelegateBufferAccounts {
+        payer,
+        pda,
+        owner_program,
+        buffer,
+        system_program: _,
+    } = accounts;
     if !payer.is_signer() {
         return Err(ProgramError::MissingRequiredSignature);
     }
 
-    let pda_key = pda_acc.address().as_ref();
+    let pda_key = pda.address().as_ref();
     let (buffer_address, buffer_bump) =
         find_program_address(&[BUFFER, pda_key], owner_program.address());
-    if buffer_acc.address() != &buffer_address {
+    if buffer.address() != &buffer_address {
         return Err(ProgramError::InvalidSeeds);
     }
 
-    let target_len = pda_acc.data_len();
-    let current_len = buffer_acc.data_len();
+    let target_len = pda.data_len();
+    let current_len = buffer.data_len();
     if current_len > target_len {
         return Err(ProgramError::InvalidAccountData);
     }
-    if current_len == target_len && buffer_acc.owned_by(owner_program.address()) {
+    if current_len == target_len && buffer.owned_by(owner_program.address()) {
         return Ok(());
     }
 
@@ -59,30 +72,30 @@ pub fn prepare_delegate_buffer(accounts: &mut [AccountView]) -> ProgramResult {
     ];
     let buffer_signer = Signer::from(&buffer_seeds);
     let required_lamports = Rent::get()?.try_minimum_balance(next_len)?;
-    if buffer_acc.lamports() == 0 {
+    if buffer.lamports() == 0 {
         return CreateAccount {
             from: payer,
-            to: buffer_acc,
+            to: buffer,
             lamports: required_lamports,
             space: next_len as u64,
             owner: owner_program.address(),
         }
         .invoke_signed(core::slice::from_ref(&buffer_signer));
     }
-    if !buffer_acc.owned_by(owner_program.address()) {
+    if !buffer.owned_by(owner_program.address()) {
         return Err(ProgramError::InvalidAccountOwner);
     }
 
-    let top_up = required_lamports.saturating_sub(buffer_acc.lamports());
+    let top_up = required_lamports.saturating_sub(buffer.lamports());
     if top_up != 0 {
         Transfer {
             from: payer,
-            to: buffer_acc,
+            to: buffer,
             lamports: top_up,
         }
         .invoke()?;
     }
-    buffer_acc
+    buffer
         .resize(next_len)
         .map_err(|_| ProgramError::AccountDataTooSmall)
 }
