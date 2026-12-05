@@ -13,10 +13,10 @@ use crate::utils::{cpi_delegate, cpi_delegate_with_any_validator, make_seed_buf}
 use crate::{consts::BUFFER, types::DelegateConfig, utils::close_pda_acc};
 
 /// Maximum amount by which one instruction may grow an account.
-pub const DELEGATE_BUFFER_GROWTH_STEP: usize = 10 * 1024;
+pub const DELEGATION_BUFFER_GROWTH_STEP: usize = 10 * 1024;
 
 /// Accounts used to create or grow the temporary delegation buffer.
-pub struct PrepareDelegateBufferAccounts<'a> {
+pub struct GrowDelegationBufferAccounts<'a> {
     pub payer: &'a AccountView,
     pub pda: &'a AccountView,
     pub owner_program: &'a AccountView,
@@ -31,10 +31,11 @@ fn find_buffer_pda_bump(pda_key: &[u8], owner_program: &Address) -> u8 {
 }
 
 /// Creates or grows the canonical delegation buffer by one runtime-permitted
-/// step. Call this from separate owner-program instructions until the buffer
-/// has the same data length as the account being delegated.
-pub fn prepare_delegate_buffer(accounts: PrepareDelegateBufferAccounts<'_>) -> ProgramResult {
-    let PrepareDelegateBufferAccounts {
+/// step. The delegated account's current data length is the target; the caller
+/// does not supply a separate size. Call this from separate owner-program
+/// instructions until the buffer reaches that length.
+pub fn grow_delegation_buffer(accounts: GrowDelegationBufferAccounts<'_>) -> ProgramResult {
+    let GrowDelegationBufferAccounts {
         payer,
         pda,
         owner_program,
@@ -62,7 +63,7 @@ pub fn prepare_delegate_buffer(accounts: PrepareDelegateBufferAccounts<'_>) -> P
     }
 
     let next_len = current_len
-        .saturating_add(DELEGATE_BUFFER_GROWTH_STEP)
+        .saturating_add(DELEGATION_BUFFER_GROWTH_STEP)
         .min(target_len);
     let buffer_bump = [buffer_bump];
     let buffer_seeds = [
@@ -117,7 +118,7 @@ pub(crate) fn ensure_delegate_buffer_ready(
 
     let data_len = pda_acc.data_len();
     if buffer_acc.lamports() == 0 {
-        if data_len > DELEGATE_BUFFER_GROWTH_STEP {
+        if data_len > DELEGATION_BUFFER_GROWTH_STEP {
             return Err(ProgramError::AccountDataTooSmall);
         }
         return CreateAccount {

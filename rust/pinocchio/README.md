@@ -14,7 +14,7 @@ delegation action support. Intent bundles are available without a feature flag;
 
 ## Delegation guides
 
-- [Preparing large accounts for delegation](../LARGE_ACCOUNT_DELEGATION.md)
+- [Growing the delegation buffer for large accounts](../LARGE_ACCOUNT_DELEGATION.md)
 
 ## Supported intent operations
 

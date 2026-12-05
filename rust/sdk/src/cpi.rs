@@ -17,7 +17,7 @@ use solana_program::{
 };
 
 /// Maximum amount by which one instruction may grow an account.
-pub const DELEGATE_BUFFER_GROWTH_STEP: usize = 10 * 1024;
+pub const DELEGATION_BUFFER_GROWTH_STEP: usize = 10 * 1024;
 
 pub const DELEGATION_PROGRAM_ID: solana_program::pubkey::Pubkey =
     solana_program::pubkey::Pubkey::new_from_array(
@@ -49,7 +49,7 @@ pub struct DelegateConfig {
 }
 
 /// Accounts used to create or grow the temporary delegation buffer.
-pub struct PrepareDelegateBufferAccounts<'a, 'info> {
+pub struct GrowDelegationBufferAccounts<'a, 'info> {
     pub payer: &'a solana_program::account_info::AccountInfo<'info>,
     pub pda: &'a solana_program::account_info::AccountInfo<'info>,
     pub owner_program: &'a solana_program::account_info::AccountInfo<'info>,
@@ -58,11 +58,12 @@ pub struct PrepareDelegateBufferAccounts<'a, 'info> {
 }
 
 /// Creates or grows the canonical delegation buffer by one runtime-permitted
-/// step. Programs should call this from separate instructions until the buffer
-/// has the same data length as the account being delegated, then call
+/// step. The delegated account's current data length is the target; the caller
+/// does not supply a separate size. Programs should call this from separate
+/// instructions until the buffer reaches that length, then call
 /// [`delegate_account`] or [`delegate_account_with_actions`].
-pub fn prepare_delegate_buffer(
-    accounts: PrepareDelegateBufferAccounts<'_, '_>,
+pub fn grow_delegation_buffer(
+    accounts: GrowDelegationBufferAccounts<'_, '_>,
 ) -> solana_program::entrypoint_deprecated::ProgramResult {
     if !accounts.payer.is_signer {
         return Err(ProgramError::MissingRequiredSignature);
@@ -85,7 +86,7 @@ pub fn prepare_delegate_buffer(
     }
 
     let next_len = current_len
-        .saturating_add(DELEGATE_BUFFER_GROWTH_STEP)
+        .saturating_add(DELEGATION_BUFFER_GROWTH_STEP)
         .min(target_len);
     let buffer_bump = [buffer_bump];
     let buffer_signer_seeds: &[&[&[u8]]] = &[&*seeds_with_bump(buffer_seeds, &buffer_bump)];
@@ -134,7 +135,7 @@ fn ensure_delegate_buffer_ready(
         return Err(ProgramError::InvalidSeeds);
     }
     if accounts.buffer.lamports() == 0 {
-        if data_len > DELEGATE_BUFFER_GROWTH_STEP {
+        if data_len > DELEGATION_BUFFER_GROWTH_STEP {
             return Err(ProgramError::AccountDataTooSmall);
         }
         return create_pda(

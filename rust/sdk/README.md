@@ -30,7 +30,7 @@ The SDK targets Solana 3.0. Anchor integration requires Anchor 1.2.2 or later.
 
 ## Delegation guides
 
-- [Preparing large accounts for delegation](../LARGE_ACCOUNT_DELEGATION.md)
+- [Growing the delegation buffer for large accounts](../LARGE_ACCOUNT_DELEGATION.md)
 
 ## Anchor macros
 
