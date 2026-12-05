@@ -3,10 +3,10 @@ use pinocchio::{
     error::ProgramError,
     AccountView, Address, ProgramResult,
 };
-use pinocchio_system::instructions::{Assign, CreateAccount};
+use pinocchio_system::instructions::Assign;
 
 use crate::consts::DELEGATION_PROGRAM_ID;
-use crate::instruction::delegate::fill_seeds;
+use crate::instruction::delegate::{ensure_delegate_buffer_ready, fill_seeds};
 use crate::pda::find_program_address;
 use crate::types::DelegateAccountArgs;
 use crate::utils::{cpi_delegate_with_actions, make_seed_buf};
@@ -62,15 +62,13 @@ pub fn delegate_account_with_actions(
     // Single data_len and rent lookup
     let data_len = pda_acc.data_len();
 
-    // Create Buffer PDA
-    CreateAccount {
-        from: payer,
-        to: buffer_acc,
-        lamports: 0,
-        space: data_len as u64,
-        owner: owner_program.address(),
-    }
-    .invoke_signed(&[buffer_signer_seeds])?;
+    ensure_delegate_buffer_ready(
+        payer,
+        pda_acc,
+        owner_program,
+        buffer_acc,
+        &buffer_signer_seeds,
+    )?;
 
     // Copy delegated PDA -> buffer, then zero delegated PDA
     {
