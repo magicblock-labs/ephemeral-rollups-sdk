@@ -1,9 +1,10 @@
 use pinocchio::{
     cpi::{Seed, Signer},
     error::ProgramError,
-    AccountView, Address, ProgramResult,
+    sysvars::{rent::Rent, Sysvar},
+    AccountView, Address, ProgramResult, Resize,
 };
-use pinocchio_system::instructions::{Assign, CreateAccount};
+use pinocchio_system::instructions::{Assign, CreateAccount, Transfer};
 
 use crate::consts::DELEGATION_PROGRAM_ID;
 use crate::pda::find_program_address;
@@ -11,10 +12,127 @@ use crate::types::DelegateAccountArgs;
 use crate::utils::{cpi_delegate, cpi_delegate_with_any_validator, make_seed_buf};
 use crate::{consts::BUFFER, types::DelegateConfig, utils::close_pda_acc};
 
+/// Maximum amount by which one instruction may grow an account.
+pub const DELEGATE_BUFFER_GROWTH_STEP: usize = 10 * 1024;
+
+/// Accounts used to create or grow the temporary delegation buffer.
+pub struct PrepareDelegateBufferAccounts<'a> {
+    pub payer: &'a AccountView,
+    pub pda: &'a AccountView,
+    pub owner_program: &'a AccountView,
+    pub buffer: &'a mut AccountView,
+    pub system_program: &'a AccountView,
+}
+
 /// Find the bump for a buffer PDA using the pinocchio PDA derivation.
 fn find_buffer_pda_bump(pda_key: &[u8], owner_program: &Address) -> u8 {
     let (_, bump) = find_program_address(&[BUFFER, pda_key], owner_program);
     bump
+}
+
+/// Creates or grows the canonical delegation buffer by one runtime-permitted
+/// step. Call this from separate owner-program instructions until the buffer
+/// has the same data length as the account being delegated.
+pub fn prepare_delegate_buffer(accounts: PrepareDelegateBufferAccounts<'_>) -> ProgramResult {
+    let PrepareDelegateBufferAccounts {
+        payer,
+        pda,
+        owner_program,
+        buffer,
+        system_program: _,
+    } = accounts;
+    if !payer.is_signer() {
+        return Err(ProgramError::MissingRequiredSignature);
+    }
+
+    let pda_key = pda.address().as_ref();
+    let (buffer_address, buffer_bump) =
+        find_program_address(&[BUFFER, pda_key], owner_program.address());
+    if buffer.address() != &buffer_address {
+        return Err(ProgramError::InvalidSeeds);
+    }
+
+    let target_len = pda.data_len();
+    let current_len = buffer.data_len();
+    if current_len > target_len {
+        return Err(ProgramError::InvalidAccountData);
+    }
+    if current_len == target_len && buffer.owned_by(owner_program.address()) {
+        return Ok(());
+    }
+
+    let next_len = current_len
+        .saturating_add(DELEGATE_BUFFER_GROWTH_STEP)
+        .min(target_len);
+    let buffer_bump = [buffer_bump];
+    let buffer_seeds = [
+        Seed::from(BUFFER),
+        Seed::from(pda_key),
+        Seed::from(&buffer_bump),
+    ];
+    let buffer_signer = Signer::from(&buffer_seeds);
+    let required_lamports = Rent::get()?.try_minimum_balance(next_len)?;
+    if buffer.lamports() == 0 {
+        return CreateAccount {
+            from: payer,
+            to: buffer,
+            lamports: required_lamports,
+            space: next_len as u64,
+            owner: owner_program.address(),
+        }
+        .invoke_signed(core::slice::from_ref(&buffer_signer));
+    }
+    if !buffer.owned_by(owner_program.address()) {
+        return Err(ProgramError::InvalidAccountOwner);
+    }
+
+    let top_up = required_lamports.saturating_sub(buffer.lamports());
+    if top_up != 0 {
+        Transfer {
+            from: payer,
+            to: buffer,
+            lamports: top_up,
+        }
+        .invoke()?;
+    }
+    buffer
+        .resize(next_len)
+        .map_err(|_| ProgramError::AccountDataTooSmall)
+}
+
+pub(crate) fn ensure_delegate_buffer_ready(
+    payer: &AccountView,
+    pda_acc: &AccountView,
+    owner_program: &AccountView,
+    buffer_acc: &AccountView,
+    buffer_signer: &Signer<'_, '_>,
+) -> ProgramResult {
+    let (buffer_address, _) = find_program_address(
+        &[BUFFER, pda_acc.address().as_ref()],
+        owner_program.address(),
+    );
+    if buffer_acc.address() != &buffer_address {
+        return Err(ProgramError::InvalidSeeds);
+    }
+
+    let data_len = pda_acc.data_len();
+    if buffer_acc.lamports() == 0 {
+        if data_len > DELEGATE_BUFFER_GROWTH_STEP {
+            return Err(ProgramError::AccountDataTooSmall);
+        }
+        return CreateAccount {
+            from: payer,
+            to: buffer_acc,
+            lamports: 0,
+            space: data_len as u64,
+            owner: owner_program.address(),
+        }
+        .invoke_signed(core::slice::from_ref(buffer_signer));
+    }
+    if !buffer_acc.owned_by(owner_program.address()) || buffer_acc.data_len() != data_len {
+        return Err(ProgramError::InvalidAccountData);
+    }
+    Ok(())
 }
 
 #[allow(unknown_lints)]
@@ -73,15 +191,13 @@ fn delegate_account_inner(
     // Single data_len and rent lookup
     let data_len = pda_acc.data_len();
 
-    // Create Buffer PDA
-    CreateAccount {
-        from: payer,
-        to: buffer_acc,
-        lamports: 0,
-        space: data_len as u64,
-        owner: owner_program.address(),
-    }
-    .invoke_signed(&[buffer_signer_seeds])?;
+    ensure_delegate_buffer_ready(
+        payer,
+        pda_acc,
+        owner_program,
+        buffer_acc,
+        &buffer_signer_seeds,
+    )?;
 
     // Copy delegated PDA -> buffer, then zero delegated PDA
     {
