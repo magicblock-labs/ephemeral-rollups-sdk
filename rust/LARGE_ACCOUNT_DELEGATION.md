@@ -1,7 +1,5 @@
 # Growing the delegation buffer for large accounts
 
-AppliesTo: dlp-v2
-
 An account larger than 10 KiB needs its temporary delegation buffer grown before
 it can be delegated. This guide explains why that growth exists, which program
 performs it, and how to expose it through classic Solana, Anchor, or Pinocchio
