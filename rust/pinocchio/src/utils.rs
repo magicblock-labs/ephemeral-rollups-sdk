@@ -4,12 +4,148 @@ use crate::{
 };
 use core::mem::MaybeUninit;
 use pinocchio::{
+    account::MAX_PERMITTED_DATA_INCREASE,
     address::MAX_SEEDS,
     cpi::{invoke_signed, Seed, Signer, MAX_CPI_ACCOUNTS},
     error::ProgramError,
     instruction::{InstructionAccount, InstructionView},
-    AccountView, Resize,
+    sysvars::{rent::Rent, Sysvar},
+    AccountView, Address, ProgramResult, Resize,
 };
+use pinocchio_system::instructions::{Allocate, Assign, CreateAccount, Transfer};
+
+/// Returns the number of calls to [`grow_account`] required to reach
+/// `target_size` from `current_size`.
+pub const fn count_grow_account_calls(current_size: usize, target_size: usize) -> usize {
+    target_size
+        .saturating_sub(current_size)
+        .div_ceil(MAX_PERMITTED_DATA_INCREASE)
+}
+
+/// Creates or grows an account by one runtime-permitted step toward
+/// `target_size`.
+///
+/// Pass the complete seeds, including the bump, in `pda_seeds` when
+/// `growable` is a PDA of `owner`. Pass `None` for an ordinary account; such an
+/// account must sign if the System Program needs to allocate or assign it.
+///
+/// This helper only manages allocation, ownership, and rent. The calling
+/// program remains responsible for deciding whether `growable` is an account
+/// that the instruction is allowed to modify.
+pub fn grow_account<'bytes, 'seeds>(
+    owner: &Address,
+    growable: &mut AccountView,
+    pda_seeds: Option<&'seeds [Seed<'bytes>]>,
+    target_size: usize,
+    payer: &AccountView,
+    _system_program: &AccountView,
+) -> ProgramResult {
+    if !payer.is_signer() {
+        return Err(ProgramError::MissingRequiredSignature);
+    }
+
+    let signer = if let Some(seeds) = pda_seeds {
+        if seeds.len() > MAX_SEEDS {
+            return Err(ProgramError::InvalidSeeds);
+        }
+
+        let mut seed_bytes: [&[u8]; MAX_SEEDS] = [&[]; MAX_SEEDS];
+        let mut index = 0;
+        while index < seeds.len() {
+            seed_bytes[index] = &seeds[index];
+            index += 1;
+        }
+        let address = Address::create_program_address(&seed_bytes[..seeds.len()], owner)
+            .map_err(|_| ProgramError::InvalidSeeds)?;
+        if growable.address() != &address {
+            return Err(ProgramError::InvalidSeeds);
+        }
+
+        Some(Signer::from(seeds))
+    } else {
+        None
+    };
+
+    let current_size = growable.data_len();
+    if growable.owned_by(owner) {
+        if current_size >= target_size {
+            return Ok(());
+        }
+
+        let next_size = current_size
+            .checked_add(MAX_PERMITTED_DATA_INCREASE)
+            .ok_or(ProgramError::InvalidArgument)?
+            .min(target_size);
+        top_up_account_rent(growable, next_size, payer)?;
+        return growable
+            .resize(next_size)
+            .map_err(|_| ProgramError::AccountDataTooSmall);
+    }
+
+    if !growable.owned_by(&pinocchio_system::ID) || current_size != 0 {
+        return Err(ProgramError::InvalidAccountOwner);
+    }
+    if target_size == 0 {
+        return Ok(());
+    }
+    if signer.is_none() && !growable.is_signer() {
+        return Err(ProgramError::MissingRequiredSignature);
+    }
+
+    let next_size = target_size.min(MAX_PERMITTED_DATA_INCREASE);
+    let required_lamports = Rent::get()?.try_minimum_balance(next_size)?;
+    if growable.lamports() == 0 {
+        let create = CreateAccount {
+            from: payer,
+            to: growable,
+            lamports: required_lamports,
+            space: next_size as u64,
+            owner,
+        };
+        return if let Some(signer) = &signer {
+            create.invoke_signed(core::slice::from_ref(signer))
+        } else {
+            create.invoke()
+        };
+    }
+
+    top_up_account_rent(growable, next_size, payer)?;
+    let allocate = Allocate {
+        account: growable,
+        space: next_size as u64,
+    };
+    if let Some(signer) = &signer {
+        allocate.invoke_signed(core::slice::from_ref(signer))?;
+    } else {
+        allocate.invoke()?;
+    }
+
+    let assign = Assign {
+        account: growable,
+        owner,
+    };
+    if let Some(signer) = &signer {
+        assign.invoke_signed(core::slice::from_ref(signer))
+    } else {
+        assign.invoke()
+    }
+}
+
+fn top_up_account_rent(account: &AccountView, size: usize, payer: &AccountView) -> ProgramResult {
+    let top_up = Rent::get()?
+        .try_minimum_balance(size)?
+        .saturating_sub(account.lamports());
+    if top_up == 0 {
+        return Ok(());
+    }
+
+    Transfer {
+        from: payer,
+        to: account,
+        lamports: top_up,
+    }
+    .invoke()
+}
 
 #[inline(always)]
 pub fn empty_seed<'a>() -> Seed<'a> {

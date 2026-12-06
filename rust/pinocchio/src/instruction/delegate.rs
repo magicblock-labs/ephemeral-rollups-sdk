@@ -1,10 +1,10 @@
 use pinocchio::{
+    account::MAX_PERMITTED_DATA_INCREASE,
     cpi::{Seed, Signer},
     error::ProgramError,
-    sysvars::{rent::Rent, Sysvar},
-    AccountView, Address, ProgramResult, Resize,
+    AccountView, Address, ProgramResult,
 };
-use pinocchio_system::instructions::{Assign, CreateAccount, Transfer};
+use pinocchio_system::instructions::{Assign, CreateAccount};
 
 use crate::consts::DELEGATION_PROGRAM_ID;
 use crate::pda::find_program_address;
@@ -12,93 +12,9 @@ use crate::types::DelegateAccountArgs;
 use crate::utils::{cpi_delegate, cpi_delegate_with_any_validator, make_seed_buf};
 use crate::{consts::BUFFER, types::DelegateConfig, utils::close_pda_acc};
 
-/// Maximum amount by which one instruction may grow an account.
-pub const DELEGATION_BUFFER_GROWTH_STEP: usize = 10 * 1024;
-
-/// Accounts used to create or grow the temporary delegation buffer.
-pub struct GrowDelegationBufferAccounts<'a> {
-    pub payer: &'a AccountView,
-    pub pda: &'a AccountView,
-    pub owner_program: &'a AccountView,
-    pub buffer: &'a mut AccountView,
-    pub system_program: &'a AccountView,
-}
-
-/// Find the bump for a buffer PDA using the pinocchio PDA derivation.
 fn find_buffer_pda_bump(pda_key: &[u8], owner_program: &Address) -> u8 {
     let (_, bump) = find_program_address(&[BUFFER, pda_key], owner_program);
     bump
-}
-
-/// Creates or grows the canonical delegation buffer by one runtime-permitted
-/// step. The delegated account's current data length is the target; the caller
-/// does not supply a separate size. Call this from separate owner-program
-/// instructions until the buffer reaches that length.
-pub fn grow_delegation_buffer(accounts: GrowDelegationBufferAccounts<'_>) -> ProgramResult {
-    let GrowDelegationBufferAccounts {
-        payer,
-        pda,
-        owner_program,
-        buffer,
-        system_program: _,
-    } = accounts;
-    if !payer.is_signer() {
-        return Err(ProgramError::MissingRequiredSignature);
-    }
-
-    let pda_key = pda.address().as_ref();
-    let (buffer_address, buffer_bump) =
-        find_program_address(&[BUFFER, pda_key], owner_program.address());
-    if buffer.address() != &buffer_address {
-        return Err(ProgramError::InvalidSeeds);
-    }
-
-    let target_len = pda.data_len();
-    let current_len = buffer.data_len();
-    if current_len > target_len {
-        return Err(ProgramError::InvalidAccountData);
-    }
-    if current_len == target_len && buffer.owned_by(owner_program.address()) {
-        return Ok(());
-    }
-
-    let next_len = current_len
-        .saturating_add(DELEGATION_BUFFER_GROWTH_STEP)
-        .min(target_len);
-    let buffer_bump = [buffer_bump];
-    let buffer_seeds = [
-        Seed::from(BUFFER),
-        Seed::from(pda_key),
-        Seed::from(&buffer_bump),
-    ];
-    let buffer_signer = Signer::from(&buffer_seeds);
-    let required_lamports = Rent::get()?.try_minimum_balance(next_len)?;
-    if buffer.lamports() == 0 {
-        return CreateAccount {
-            from: payer,
-            to: buffer,
-            lamports: required_lamports,
-            space: next_len as u64,
-            owner: owner_program.address(),
-        }
-        .invoke_signed(core::slice::from_ref(&buffer_signer));
-    }
-    if !buffer.owned_by(owner_program.address()) {
-        return Err(ProgramError::InvalidAccountOwner);
-    }
-
-    let top_up = required_lamports.saturating_sub(buffer.lamports());
-    if top_up != 0 {
-        Transfer {
-            from: payer,
-            to: buffer,
-            lamports: top_up,
-        }
-        .invoke()?;
-    }
-    buffer
-        .resize(next_len)
-        .map_err(|_| ProgramError::AccountDataTooSmall)
 }
 
 pub(crate) fn ensure_delegate_buffer_ready(
@@ -118,7 +34,7 @@ pub(crate) fn ensure_delegate_buffer_ready(
 
     let data_len = pda_acc.data_len();
     if buffer_acc.lamports() == 0 {
-        if data_len > DELEGATION_BUFFER_GROWTH_STEP {
+        if data_len > MAX_PERMITTED_DATA_INCREASE {
             return Err(ProgramError::AccountDataTooSmall);
         }
         return CreateAccount {

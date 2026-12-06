@@ -10,14 +10,8 @@ use borsh::{self, BorshSerialize};
 
 use solana_address::Address;
 use solana_program::{
-    program::{invoke, invoke_signed},
-    program_memory::sol_memset,
-    rent::Rent,
-    sysvar::Sysvar,
+    entrypoint::MAX_PERMITTED_DATA_INCREASE, program::invoke_signed, program_memory::sol_memset,
 };
-
-/// Maximum amount by which one instruction may grow an account.
-pub const DELEGATION_BUFFER_GROWTH_STEP: usize = 10 * 1024;
 
 pub const DELEGATION_PROGRAM_ID: solana_program::pubkey::Pubkey =
     solana_program::pubkey::Pubkey::new_from_array(
@@ -48,83 +42,6 @@ pub struct DelegateConfig {
     pub validator: Option<solana_program::pubkey::Pubkey>,
 }
 
-/// Accounts used to create or grow the temporary delegation buffer.
-pub struct GrowDelegationBufferAccounts<'a, 'info> {
-    pub payer: &'a solana_program::account_info::AccountInfo<'info>,
-    pub pda: &'a solana_program::account_info::AccountInfo<'info>,
-    pub owner_program: &'a solana_program::account_info::AccountInfo<'info>,
-    pub buffer: &'a solana_program::account_info::AccountInfo<'info>,
-    pub system_program: &'a solana_program::account_info::AccountInfo<'info>,
-}
-
-/// Creates or grows the canonical delegation buffer by one runtime-permitted
-/// step. The delegated account's current data length is the target; the caller
-/// does not supply a separate size. Programs should call this from separate
-/// instructions until the buffer reaches that length, then call
-/// [`delegate_account`] or [`delegate_account_with_actions`].
-pub fn grow_delegation_buffer(
-    accounts: GrowDelegationBufferAccounts<'_, '_>,
-) -> solana_program::entrypoint_deprecated::ProgramResult {
-    if !accounts.payer.is_signer {
-        return Err(ProgramError::MissingRequiredSignature);
-    }
-
-    let buffer_seeds: &[&[u8]] = delegate_buffer_seeds_from_delegated_account!(accounts.pda.key);
-    let (buffer_address, buffer_bump) =
-        Address::find_program_address(buffer_seeds, accounts.owner_program.key);
-    if &buffer_address != accounts.buffer.key {
-        return Err(ProgramError::InvalidSeeds);
-    }
-
-    let target_len = accounts.pda.data_len();
-    let current_len = accounts.buffer.data_len();
-    if current_len > target_len {
-        return Err(ProgramError::InvalidAccountData);
-    }
-    if current_len == target_len && accounts.buffer.owner == accounts.owner_program.key {
-        return Ok(());
-    }
-
-    let next_len = current_len
-        .saturating_add(DELEGATION_BUFFER_GROWTH_STEP)
-        .min(target_len);
-    let buffer_bump = [buffer_bump];
-    let buffer_signer_seeds: &[&[&[u8]]] = &[&*seeds_with_bump(buffer_seeds, &buffer_bump)];
-    if accounts.buffer.lamports() == 0 {
-        create_pda(
-            accounts.buffer,
-            accounts.owner_program.key,
-            next_len,
-            buffer_signer_seeds,
-            accounts.system_program,
-            accounts.payer,
-            true,
-        )?;
-        return Ok(());
-    }
-    if accounts.buffer.owner != accounts.owner_program.key {
-        return Err(ProgramError::InvalidAccountOwner);
-    }
-
-    let required_lamports = Rent::get()?.minimum_balance(next_len);
-    let top_up = required_lamports.saturating_sub(accounts.buffer.lamports());
-    if top_up != 0 {
-        invoke(
-            &solana_system_interface::instruction::transfer(
-                accounts.payer.key,
-                accounts.buffer.key,
-                top_up,
-            ),
-            &[
-                accounts.payer.clone(),
-                accounts.buffer.clone(),
-                accounts.system_program.clone(),
-            ],
-        )?;
-    }
-    accounts.buffer.resize(next_len)
-}
-
 fn ensure_delegate_buffer_ready(
     accounts: &DelegateAccounts<'_, '_>,
     buffer_address: &Address,
@@ -135,7 +52,7 @@ fn ensure_delegate_buffer_ready(
         return Err(ProgramError::InvalidSeeds);
     }
     if accounts.buffer.lamports() == 0 {
-        if data_len > DELEGATION_BUFFER_GROWTH_STEP {
+        if data_len > MAX_PERMITTED_DATA_INCREASE {
             return Err(ProgramError::AccountDataTooSmall);
         }
         return create_pda(
