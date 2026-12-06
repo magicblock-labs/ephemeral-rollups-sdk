@@ -1,4 +1,5 @@
 use pinocchio::{
+    account::MAX_PERMITTED_DATA_INCREASE,
     cpi::{Seed, Signer},
     error::ProgramError,
     AccountView, Address, ProgramResult,
@@ -11,10 +12,44 @@ use crate::types::DelegateAccountArgs;
 use crate::utils::{cpi_delegate, cpi_delegate_with_any_validator, make_seed_buf};
 use crate::{consts::BUFFER, types::DelegateConfig, utils::close_pda_acc};
 
-/// Find the bump for a buffer PDA using the pinocchio PDA derivation.
 fn find_buffer_pda_bump(pda_key: &[u8], owner_program: &Address) -> u8 {
     let (_, bump) = find_program_address(&[BUFFER, pda_key], owner_program);
     bump
+}
+
+pub(crate) fn ensure_delegate_buffer_ready(
+    payer: &AccountView,
+    pda_acc: &AccountView,
+    owner_program: &AccountView,
+    buffer_acc: &AccountView,
+    buffer_signer: &Signer<'_, '_>,
+) -> ProgramResult {
+    let (buffer_address, _) = find_program_address(
+        &[BUFFER, pda_acc.address().as_ref()],
+        owner_program.address(),
+    );
+    if buffer_acc.address() != &buffer_address {
+        return Err(ProgramError::InvalidSeeds);
+    }
+
+    let data_len = pda_acc.data_len();
+    if buffer_acc.lamports() == 0 {
+        if data_len > MAX_PERMITTED_DATA_INCREASE {
+            return Err(ProgramError::AccountDataTooSmall);
+        }
+        return CreateAccount {
+            from: payer,
+            to: buffer_acc,
+            lamports: 0,
+            space: data_len as u64,
+            owner: owner_program.address(),
+        }
+        .invoke_signed(core::slice::from_ref(buffer_signer));
+    }
+    if !buffer_acc.owned_by(owner_program.address()) || buffer_acc.data_len() != data_len {
+        return Err(ProgramError::InvalidAccountData);
+    }
+    Ok(())
 }
 
 #[allow(unknown_lints)]
@@ -73,15 +108,13 @@ fn delegate_account_inner(
     // Single data_len and rent lookup
     let data_len = pda_acc.data_len();
 
-    // Create Buffer PDA
-    CreateAccount {
-        from: payer,
-        to: buffer_acc,
-        lamports: 0,
-        space: data_len as u64,
-        owner: owner_program.address(),
-    }
-    .invoke_signed(&[buffer_signer_seeds])?;
+    ensure_delegate_buffer_ready(
+        payer,
+        pda_acc,
+        owner_program,
+        buffer_acc,
+        &buffer_signer_seeds,
+    )?;
 
     // Copy delegated PDA -> buffer, then zero delegated PDA
     {

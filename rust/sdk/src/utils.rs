@@ -1,8 +1,135 @@
 use solana_program::{
+    account_info::AccountInfo,
+    entrypoint::MAX_PERMITTED_DATA_INCREASE,
+    instruction::Instruction,
     program::{invoke, invoke_signed},
+    program_error::ProgramError,
+    pubkey::Pubkey,
     rent::Rent,
     sysvar::Sysvar,
 };
+
+/// Returns the number of calls to [`grow_account`] required to reach
+/// `target_size` from `current_size`.
+pub const fn count_grow_account_calls(current_size: usize, target_size: usize) -> usize {
+    target_size
+        .saturating_sub(current_size)
+        .div_ceil(MAX_PERMITTED_DATA_INCREASE)
+}
+
+/// Creates or grows an account by one runtime-permitted step toward
+/// `target_size`.
+///
+/// Pass the complete seeds, including the bump, in `pda_seeds` when
+/// `growable` is a PDA of `owner`. Pass `None` for an ordinary account; such an
+/// account must sign if the System Program needs to allocate or assign it.
+///
+/// This helper only manages allocation, ownership, and rent. The calling
+/// program remains responsible for deciding whether `growable` is an account
+/// that the instruction is allowed to modify.
+pub fn grow_account<'a, 'info>(
+    owner: &Pubkey,
+    growable: &'a AccountInfo<'info>,
+    pda_seeds: Option<&[&[u8]]>,
+    target_size: usize,
+    payer: &'a AccountInfo<'info>,
+    system_program: &'a AccountInfo<'info>,
+) -> solana_program::entrypoint_deprecated::ProgramResult {
+    if !payer.is_signer {
+        return Err(ProgramError::MissingRequiredSignature);
+    }
+
+    if let Some(seeds) = pda_seeds {
+        let address =
+            Pubkey::create_program_address(seeds, owner).map_err(|_| ProgramError::InvalidSeeds)?;
+        if &address != growable.key {
+            return Err(ProgramError::InvalidSeeds);
+        }
+    }
+
+    let current_size = growable.data_len();
+    if growable.owner == owner {
+        if current_size >= target_size {
+            return Ok(());
+        }
+
+        let next_size = current_size
+            .checked_add(MAX_PERMITTED_DATA_INCREASE)
+            .ok_or(ProgramError::InvalidArgument)?
+            .min(target_size);
+        top_up_account_rent(growable, next_size, payer, system_program)?;
+        return growable.resize(next_size);
+    }
+
+    if growable.owner != &solana_system_interface::program::id() || current_size != 0 {
+        return Err(ProgramError::InvalidAccountOwner);
+    }
+    if target_size == 0 {
+        return Ok(());
+    }
+    if pda_seeds.is_none() && !growable.is_signer {
+        return Err(ProgramError::MissingRequiredSignature);
+    }
+
+    let next_size = target_size.min(MAX_PERMITTED_DATA_INCREASE);
+    let required_lamports = Rent::get()?.minimum_balance(next_size);
+    if growable.lamports() == 0 {
+        return invoke_with_optional_signer(
+            &solana_system_interface::instruction::create_account(
+                payer.key,
+                growable.key,
+                required_lamports,
+                next_size as u64,
+                owner,
+            ),
+            &[payer.clone(), growable.clone(), system_program.clone()],
+            pda_seeds,
+        );
+    }
+
+    top_up_account_rent(growable, next_size, payer, system_program)?;
+    invoke_with_optional_signer(
+        &solana_system_interface::instruction::allocate(growable.key, next_size as u64),
+        &[growable.clone(), system_program.clone()],
+        pda_seeds,
+    )?;
+    invoke_with_optional_signer(
+        &solana_system_interface::instruction::assign(growable.key, owner),
+        &[growable.clone(), system_program.clone()],
+        pda_seeds,
+    )
+}
+
+fn top_up_account_rent<'a, 'info>(
+    account: &'a AccountInfo<'info>,
+    size: usize,
+    payer: &'a AccountInfo<'info>,
+    system_program: &'a AccountInfo<'info>,
+) -> solana_program::entrypoint_deprecated::ProgramResult {
+    let top_up = Rent::get()?
+        .minimum_balance(size)
+        .saturating_sub(account.lamports());
+    if top_up == 0 {
+        return Ok(());
+    }
+
+    invoke(
+        &solana_system_interface::instruction::transfer(payer.key, account.key, top_up),
+        &[payer.clone(), account.clone(), system_program.clone()],
+    )
+}
+
+fn invoke_with_optional_signer(
+    instruction: &Instruction,
+    accounts: &[AccountInfo<'_>],
+    pda_seeds: Option<&[&[u8]]>,
+) -> solana_program::entrypoint_deprecated::ProgramResult {
+    if let Some(seeds) = pda_seeds {
+        invoke_signed(instruction, accounts, &[seeds])
+    } else {
+        invoke(instruction, accounts)
+    }
+}
 
 /// Creates a new pda
 #[inline(always)]

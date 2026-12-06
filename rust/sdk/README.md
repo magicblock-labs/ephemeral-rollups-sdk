@@ -28,6 +28,10 @@ reserved for the planned major SDK redesign.
 The SDK targets Solana 3.0. Anchor integration requires Anchor 1.2.2 or later.
 `spl` also enables `encryption` and `instruction`.
 
+## Delegation guides
+
+- [Growing the delegation buffer for large accounts](../LARGE_ACCOUNT_DELEGATION.md)
+
 ## Anchor macros
 
 Import macros from `ephemeral_rollups_sdk::anchor`:

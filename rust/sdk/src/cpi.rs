@@ -9,7 +9,9 @@ use solana_program::program_error::ProgramError;
 use borsh::{self, BorshSerialize};
 
 use solana_address::Address;
-use solana_program::{program::invoke_signed, program_memory::sol_memset};
+use solana_program::{
+    entrypoint::MAX_PERMITTED_DATA_INCREASE, program::invoke_signed, program_memory::sol_memset,
+};
 
 pub const DELEGATION_PROGRAM_ID: solana_program::pubkey::Pubkey =
     solana_program::pubkey::Pubkey::new_from_array(
@@ -38,6 +40,36 @@ pub struct DelegateAccounts<'a, 'info> {
 pub struct DelegateConfig {
     pub commit_frequency_ms: u32,
     pub validator: Option<solana_program::pubkey::Pubkey>,
+}
+
+fn ensure_delegate_buffer_ready(
+    accounts: &DelegateAccounts<'_, '_>,
+    buffer_address: &Address,
+    buffer_signer_seeds: &[&[&[u8]]],
+    data_len: usize,
+) -> solana_program::entrypoint_deprecated::ProgramResult {
+    if buffer_address != accounts.buffer.key {
+        return Err(ProgramError::InvalidSeeds);
+    }
+    if accounts.buffer.lamports() == 0 {
+        if data_len > MAX_PERMITTED_DATA_INCREASE {
+            return Err(ProgramError::AccountDataTooSmall);
+        }
+        return create_pda(
+            accounts.buffer,
+            accounts.owner_program.key,
+            data_len,
+            buffer_signer_seeds,
+            accounts.system_program,
+            accounts.payer,
+            false,
+        );
+    }
+    if accounts.buffer.owner != accounts.owner_program.key || accounts.buffer.data_len() != data_len
+    {
+        return Err(ProgramError::InvalidAccountData);
+    }
+    Ok(())
 }
 
 impl Default for DelegateConfig {
@@ -79,7 +111,7 @@ fn delegate_account_inner<'a, 'info>(
     let (_, delegate_account_bump) =
         Address::find_program_address(pda_seeds, accounts.owner_program.key);
 
-    let (_, buffer_pda_bump) =
+    let (buffer_address, buffer_pda_bump) =
         Address::find_program_address(buffer_seeds, accounts.owner_program.key);
 
     // Pda signer seeds
@@ -93,16 +125,7 @@ fn delegate_account_inner<'a, 'info>(
 
     let data_len = accounts.pda.data_len();
 
-    // Create the Buffer PDA
-    create_pda(
-        accounts.buffer,
-        accounts.owner_program.key,
-        data_len,
-        buffer_signer_seeds,
-        accounts.system_program,
-        accounts.payer,
-        false,
-    )?;
+    ensure_delegate_buffer_ready(&accounts, &buffer_address, buffer_signer_seeds, data_len)?;
 
     // Copy PDA -> buffer (RO pda, RW buffer)
     {
@@ -191,7 +214,7 @@ pub fn delegate_account_with_actions<'a, 'info>(
     let (_, delegate_account_bump) =
         Address::find_program_address(pda_seeds, accounts.owner_program.key);
 
-    let (_, buffer_pda_bump) =
+    let (buffer_address, buffer_pda_bump) =
         Address::find_program_address(buffer_seeds, accounts.owner_program.key);
 
     // Pda signer seeds
@@ -205,16 +228,7 @@ pub fn delegate_account_with_actions<'a, 'info>(
 
     let data_len = accounts.pda.data_len();
 
-    // Create the Buffer PDA
-    create_pda(
-        accounts.buffer,
-        accounts.owner_program.key,
-        data_len,
-        buffer_signer_seeds,
-        accounts.system_program,
-        accounts.payer,
-        false,
-    )?;
+    ensure_delegate_buffer_ready(&accounts, &buffer_address, buffer_signer_seeds, data_len)?;
 
     // Copy PDA -> buffer (RO pda, RW buffer)
     {

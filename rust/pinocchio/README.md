@@ -12,6 +12,10 @@ Targets Pinocchio 0.11 and `solana-address` 2.x. Enable `delegation-actions` for
 delegation action support. Intent bundles are available without a feature flag;
 `intent-bundle` is a compatibility no-op.
 
+## Delegation guides
+
+- [Growing the delegation buffer for large accounts](../LARGE_ACCOUNT_DELEGATION.md)
+
 ## Supported intent operations
 
 Intent bundles support commits, commit-and-undelegate operations, and standalone
