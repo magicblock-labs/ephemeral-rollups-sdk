@@ -65,6 +65,7 @@ jobs:
           cargo test
           cargo test -p ephemeral-rollups-sdk --features anchor --test ephemeral_seed_literals
           cargo test -p ephemeral-rollups-sdk --features anchor --test anchor_delegate
+          cargo test -p ephemeral-rollups-sdk --features crank --lib crank
 
       - name: build all sensible features combinations
         working-directory: rust/sdk
