@@ -24,7 +24,9 @@ pub const IDENTITY: &[u8] = b"identity";
 /// Compile-time program identity PDA: `PDA([IDENTITY], program_id)`.
 ///
 /// This is the readonly signer on a randomness request. Pass the consumer
-/// program's `crate::ID` so the PDA is derived at compile time:
+/// program's `crate::ID` and bind the result to a `const` item, so the PDA is
+/// derived at compile time. A `const fn` called anywhere else runs at runtime,
+/// where deriving a PDA in software costs hundreds of thousands of compute units.
 ///
 /// ```ignore
 /// const PROGRAM_IDENTITY: Pubkey =
@@ -38,13 +40,23 @@ pub const fn program_identity_pda(program_id: &Pubkey) -> ([u8; 32], u8) {
     const_crypto::ed25519::derive_program_address(&[IDENTITY], program_id.as_array())
 }
 
-/// [`program_identity_pda`] as a [`Pubkey`].
+/// [`program_identity_pda`] as a [`Pubkey`]. Bind the result to a `const` item.
 pub const fn program_identity_pubkey(program_id: &Pubkey) -> Pubkey {
     Pubkey::new_from_array(program_identity_pda(program_id).0)
 }
 
 /// Compile-time scoped VRF identity PDA:
 /// `PDA([IDENTITY, callback_program_id], vrf)`.
+///
+/// Bind the result to a `const` item, as `#[vrf_callback]` does. A `const fn`
+/// called anywhere else, such as inside an `#[account(address = ...)]`
+/// constraint, runs at runtime, where deriving a PDA in software costs hundreds
+/// of thousands of compute units: more than the oracle grants a callback.
+///
+/// ```ignore
+/// const VRF_PROGRAM_IDENTITY: Pubkey =
+///     Pubkey::new_from_array(ephemeral_vrf_sdk::consts::scoped_vrf_identity_const(&crate::ID).0);
+/// ```
 pub const fn scoped_vrf_identity_const(callback_program_id: &Pubkey) -> ([u8; 32], u8) {
     const_crypto::ed25519::derive_program_address(
         &[IDENTITY, callback_program_id.as_array()],

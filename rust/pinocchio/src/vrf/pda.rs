@@ -4,8 +4,10 @@ use crate::vrf::consts::{IDENTITY_SEED, VRF_PROGRAM_ID};
 
 /// Compile-time program identity PDA: `PDA(["identity"], program_id)`.
 ///
-/// Prefer this with the consumer program's `crate::ID` so the PDA is derived at
-/// compile time instead of via `find_program_address`:
+/// Prefer this with the consumer program's `crate::ID`, bound to a `const` item,
+/// so the PDA is derived at compile time instead of via `find_program_address`.
+/// A `const fn` called anywhere else runs at runtime, where deriving a PDA in
+/// software costs hundreds of thousands of compute units.
 ///
 /// ```ignore
 /// const PROGRAM_IDENTITY: ([u8; 32], u8) =
@@ -30,6 +32,15 @@ pub fn program_identity_pda(program_id: &Address) -> (Address, u8) {
 
 /// Compile-time scoped VRF identity PDA:
 /// `PDA(["identity", callback_program_id], vrf)`.
+///
+/// Bind the result to a `const` item. A `const fn` called anywhere else runs at
+/// runtime, where deriving a PDA in software costs hundreds of thousands of
+/// compute units: more than the oracle grants a callback.
+///
+/// ```ignore
+/// const VRF_PROGRAM_IDENTITY: Address =
+///     Address::new_from_array(ephemeral_rollups_pinocchio::vrf::scoped_vrf_identity_const(&crate::ID).0);
+/// ```
 pub const fn scoped_vrf_identity_const(callback_program_id: &Address) -> ([u8; 32], u8) {
     const_crypto::ed25519::derive_program_address(
         &[IDENTITY_SEED, callback_program_id.as_array()],

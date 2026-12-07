@@ -133,6 +133,11 @@ name = "anchor_delegate"
 path = "../tests/anchor_delegate.rs"
 required-features = ["anchor"]
 
+[[test]]
+name = "anchor_vrf"
+path = "../tests/anchor_vrf.rs"
+required-features = ["anchor", "vrf"]
+
 [dev-dependencies]
 bincode = { workspace = true }
 sdk = { workspace = true }
