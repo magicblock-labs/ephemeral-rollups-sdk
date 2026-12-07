@@ -84,3 +84,8 @@ build "anchor,spl"
 build "anchor,spl,anchor-debug"
 build "anchor,spl,access-control"
 build "anchor,spl,access-control,anchor-debug"
+
+build "crank"
+build "crank,modular-sdk"
+build "crank,anchor"
+build "crank,anchor,spl,access-control"
