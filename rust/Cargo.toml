@@ -37,7 +37,7 @@ ephemeral-vrf-sdk-vrf-macro = { path = "vrf-macro", version = "=0.20.0", default
 
 # Magicblock
 magicblock-delegation-program-api = { version = "3.1.0", default-features = false }
-magicblock-delegation-program-interface = { git = "https://github.com/magicblock-labs/delegation-program", branch = "snawaz/shared-delegate-buffer", default-features = false, features = ["instruction"] }
+magicblock-delegation-program-interface = { path = "../../delegation-program/interface", default-features = false, features = ["instruction"] }
 magicblock-magic-program-api = "2.0.0"
 hydra-api = "0.2.1"
 

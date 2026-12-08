@@ -20,10 +20,10 @@ pub struct DelegateAccounts<'a> {
     pub payer: &'a mut AccountView,
     pub owner_program: &'a AccountView,
     pub delegation_cluster: &'a AccountView,
-    pub system_program: &'a AccountView,
     pub protocol_fee_vault: &'a AccountView,
     pub surplus_vault: &'a AccountView,
     pub source_buffer: &'a mut AccountView,
+    pub system_program: &'a AccountView,
 }
 
 /// One delegated account and its DLP state account.
@@ -118,10 +118,10 @@ pub fn delegate_accounts(
         InstructionAccount::writable_signer(accounts.payer.address()),
         InstructionAccount::readonly(accounts.owner_program.address()),
         InstructionAccount::readonly(accounts.delegation_cluster.address()),
-        InstructionAccount::readonly(accounts.system_program.address()),
         InstructionAccount::writable(accounts.protocol_fee_vault.address()),
         InstructionAccount::writable(accounts.surplus_vault.address()),
         InstructionAccount::readonly(accounts.source_buffer.address()),
+        InstructionAccount::readonly(accounts.system_program.address()),
     ]);
     for entry in entries.iter() {
         metas.push(InstructionAccount::writable_signer(
@@ -143,10 +143,10 @@ pub fn delegate_accounts(
         &*accounts.payer,
         accounts.owner_program,
         accounts.delegation_cluster,
-        accounts.system_program,
         accounts.protocol_fee_vault,
         accounts.surplus_vault,
         &*accounts.source_buffer,
+        accounts.system_program,
     ]);
     for entry in entries.iter() {
         account_infos.push(&*entry.delegated_account);

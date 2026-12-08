@@ -15,10 +15,10 @@ pub struct DelegateAccounts<'a, 'info> {
     pub payer: &'a AccountInfo<'info>,
     pub owner_program: &'a AccountInfo<'info>,
     pub delegation_cluster: &'a AccountInfo<'info>,
-    pub system_program: &'a AccountInfo<'info>,
     pub protocol_fee_vault: &'a AccountInfo<'info>,
     pub surplus_vault: &'a AccountInfo<'info>,
     pub source_buffer: &'a AccountInfo<'info>,
+    pub system_program: &'a AccountInfo<'info>,
     pub delegation_program: &'a AccountInfo<'info>,
 }
 
@@ -133,10 +133,10 @@ pub fn delegate_accounts<'a, 'info>(
         accounts.payer.clone(),
         accounts.owner_program.clone(),
         accounts.delegation_cluster.clone(),
-        accounts.system_program.clone(),
         accounts.protocol_fee_vault.clone(),
         accounts.surplus_vault.clone(),
         accounts.source_buffer.clone(),
+        accounts.system_program.clone(),
     ]);
     for entry in entries {
         account_infos.push(entry.delegated_account.clone());
