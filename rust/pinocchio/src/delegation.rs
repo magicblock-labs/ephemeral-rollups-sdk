@@ -3,7 +3,7 @@
 use alloc::vec::Vec;
 use delegation_program_interface as dpi;
 use pinocchio::{
-    cpi::{invoke_signed_with_bounds, Seed, Signer, MAX_CPI_ACCOUNTS},
+    cpi::{invoke_signed_with_bounds, Seed, Signer},
     error::ProgramError,
     instruction::{InstructionAccount, InstructionView},
     AccountView, Address, ProgramResult, Resize,
@@ -14,6 +14,9 @@ use crate::utils::{close_pda_acc, grow_account};
 
 /// Seed used by the SDK's standard shared delegation-buffer policy.
 pub const DELEGATION_BUFFER_SEED: &[u8] = b"buffer";
+
+// Seven fixed accounts plus two accounts for each of the 16 delegated entries.
+const MAX_DELEGATE_CPI_ACCOUNTS: usize = 7 + 2 * 16;
 
 /// Fixed accounts used to delegate one or more accounts through DLP v2.
 pub struct DelegateAccounts<'a> {
@@ -156,7 +159,11 @@ pub fn delegate_accounts(
         .iter()
         .map(|entry| Signer::from(entry.signer_seeds))
         .collect();
-    invoke_signed_with_bounds::<MAX_CPI_ACCOUNTS, _>(&instruction, &account_infos, &signers)?;
+    invoke_signed_with_bounds::<MAX_DELEGATE_CPI_ACCOUNTS, _>(
+        &instruction,
+        &account_infos,
+        &signers,
+    )?;
 
     close_pda_acc(accounts.payer, accounts.source_buffer)
 }
