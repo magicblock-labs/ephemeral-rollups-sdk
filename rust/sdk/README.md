@@ -5,7 +5,7 @@ Magic Accounts, and ephemeral-only accounts.
 
 ```toml
 [dependencies]
-ephemeral-rollups-sdk = { version = "0.18.1", features = ["anchor"] }
+ephemeral-rollups-sdk = { version = "0.18.2", features = ["anchor"] }
 ```
 
 ## SDK versioning for Validator v1 and v2
