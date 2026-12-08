@@ -58,7 +58,7 @@ fn build_request_ix(
 /// so the callback must validate that PDA (see the `#[vrf_callback]` macro). For the legacy
 /// global-identity behavior, use [`create_request_legacy_randomness_ix`].
 #[deprecated(
-    note = "Derives the program identity PDA at runtime via find_program_address. Use `create_request_randomness_ix_const` with `program_identity_pubkey(&crate::ID)` instead."
+    note = "Derives the program identity PDA at runtime via find_program_address. Use `create_request_randomness_ix_const` with `program_identity_pubkey(&crate::ID)` bound to a `const` item instead."
 )]
 pub fn create_request_randomness_ix(
     params: RequestRandomnessParams,
@@ -72,8 +72,8 @@ pub fn create_request_randomness_ix(
 /// Same as [`create_request_randomness_ix`], but uses a compile-time program identity PDA.
 ///
 /// Derive the identity from the consumer program's `crate::ID` with
-/// [`consts::program_identity_pubkey`] so `find_program_address` is not executed
-/// at runtime:
+/// [`consts::program_identity_pubkey`] bound to a `const` item so
+/// `find_program_address` is not executed at runtime:
 ///
 /// ```ignore
 /// const PROGRAM_IDENTITY: Pubkey =
@@ -91,7 +91,7 @@ pub fn create_request_randomness_ix_const(
 
 /// Legacy global-identity randomness request (high priority).
 #[deprecated(
-    note = "Legacy global-identity request (high priority). Use create_request_randomness_ix_const with program_identity_pubkey(&crate::ID)."
+    note = "Legacy global-identity request (high priority). Use `create_request_randomness_ix_const` with `program_identity_pubkey(&crate::ID)` bound to a `const` item."
 )]
 pub fn create_request_legacy_randomness_ix(
     params: RequestRandomnessParams,
@@ -102,7 +102,7 @@ pub fn create_request_legacy_randomness_ix(
 
 /// Legacy global-identity randomness request (regular priority).
 #[deprecated(
-    note = "Legacy global-identity request (regular priority). Use create_request_randomness_ix_const with program_identity_pubkey(&crate::ID)."
+    note = "Legacy global-identity request (regular priority). Use `create_request_randomness_ix_const` with `program_identity_pubkey(&crate::ID)` bound to a `const` item."
 )]
 pub fn create_request_regular_randomness_ix(
     params: RequestRandomnessParams,
@@ -115,7 +115,7 @@ pub fn create_request_regular_randomness_ix(
 
 /// Scoped (per-callback identity) randomness request, high priority.
 #[deprecated(
-    note = "Derives the program identity PDA at runtime via find_program_address. Use `create_request_high_priority_scoped_randomness_ix_const` with `program_identity_pubkey(&crate::ID)` instead."
+    note = "Derives the program identity PDA at runtime via find_program_address. Use `create_request_high_priority_scoped_randomness_ix_const` with `program_identity_pubkey(&crate::ID)` bound to a `const` item instead."
 )]
 pub fn create_request_high_priority_scoped_randomness_ix(
     params: RequestRandomnessParams,
@@ -127,7 +127,8 @@ pub fn create_request_high_priority_scoped_randomness_ix(
 }
 
 /// Same as [`create_request_high_priority_scoped_randomness_ix`], but uses a
-/// compile-time program identity PDA from [`consts::program_identity_pubkey`].
+/// compile-time program identity PDA from [`consts::program_identity_pubkey`]
+/// bound to a `const` item.
 pub fn create_request_high_priority_scoped_randomness_ix_const(
     params: RequestRandomnessParams,
     program_identity: Pubkey,

@@ -152,6 +152,9 @@ pub fn vrf(_attr: TokenStream, item: TokenStream) -> TokenStream {
 /// default way to authenticate the VRF program in a callback; the identity is bound to this
 /// program. The legacy global-identity check (`address = VRF_PROGRAM_IDENTITY`) is deprecated.
 ///
+/// If the struct already declares `vrf_program_identity`, the macro leaves it untouched and the
+/// caller is responsible for enforcing `Signer` and the `address` constraint.
+///
 /// Place `#[vrf_callback]` ABOVE `#[derive(Accounts)]`.
 #[proc_macro_attribute]
 pub fn vrf_callback(_attr: TokenStream, item: TokenStream) -> TokenStream {
@@ -273,29 +276,57 @@ mod tests {
                 _ => None,
             })
             .unwrap();
+        let first_field = item
+            .fields
+            .iter()
+            .next()
+            .expect("vrf_program_identity is injected at index 0");
+        assert_eq!(first_field.ident.as_ref().unwrap(), "vrf_program_identity");
+        let first_ty = &first_field.ty;
+        assert_eq!(
+            quote!(#first_ty).to_string(),
+            quote!(Signer<'info>).to_string()
+        );
+
         let address = match identity_address(item) {
             Expr::Path(address) => address.path,
             other => panic!("`address` must name a const, got `{}`", quote!(#other)),
         };
-        assert_eq!(address.segments.first().unwrap().ident, "Consume");
-        let const_name = &address.segments.last().unwrap().ident;
+        assert_eq!(address.segments.len(), 2);
+        assert_eq!(address.segments[0].ident, "Consume");
+        let const_name = &address.segments[1].ident;
 
+        let expected_self_ty = quote!(Consume<'info>).to_string();
         let derives_identity = file.items.iter().any(|item| match item {
-            Item::Impl(item) => item.items.iter().any(|item| match item {
-                ImplItem::Const(item) => {
-                    item.ident == *const_name
-                        && quote!(#item)
-                            .to_string()
-                            .contains("scoped_vrf_identity_const")
-                }
-                _ => false,
-            }),
+            Item::Impl(item) => {
+                let self_ty = &item.self_ty;
+                quote!(#self_ty).to_string() == expected_self_ty
+                    && item.items.iter().any(|item| match item {
+                        ImplItem::Const(item) => {
+                            item.ident == *const_name
+                                && quote!(#item)
+                                    .to_string()
+                                    .contains("scoped_vrf_identity_const")
+                        }
+                        _ => false,
+                    })
+            }
             _ => false,
         });
         assert!(
             derives_identity,
-            "`{const_name}` must be an associated const deriving the scoped identity"
+            "`{const_name}` must be an associated const on `Consume<'info>` deriving the scoped identity"
         );
+    }
+
+    #[test]
+    fn unnamed_fields_are_rejected() {
+        let err = expand_vrf_callback(&parse_quote! {
+            #[derive(Accounts)]
+            pub struct Consume<'info>(Signer<'info>);
+        })
+        .unwrap_err();
+        assert!(err.to_string().contains("Unnamed fields"));
     }
 
     #[test]
