@@ -39,6 +39,34 @@ Each growth call must execute as a separate top-level owner-program instruction.
 The calls may be placed in one transaction when they fit, or submitted across
 several transactions.
 
+## Shared buffers for DLP v2 batches
+
+DLP v2 uses one source buffer for an entire `Delegate` invocation. The SDK
+derives that buffer from the first delegated account and stores every account's
+bytes contiguously in the same order as the delegation entries:
+
+```text
+┌────────────────┬────────────────┬────────────────┐
+│ account 0 data │ account 1 data │ account 2 data │
+└────────────────┴────────────────┴────────────────┘
+```
+
+The buffer's target size is the sum of all entry data lengths. Pass that combined
+size to `grow_account` and `count_grow_account_calls` when a batch needs more
+than one growth step. The account order used for growth and final delegation
+must remain stable because the first account determines the buffer address and
+the final helper copies payloads in entry order.
+
+`delegation::delegate_accounts` performs the final copy, clears and transfers
+each delegated account, invokes DLP once, and closes the shared buffer. Its
+`delegate_account` wrapper uses the same path for a one-account batch. If the
+prepared buffer is larger than the final combined size because an account
+shrunk, final delegation shrinks it before copying. An undersized buffer is
+rejected so the caller can perform the remaining growth calls first.
+
+Split a batch when its combined payload exceeds Solana's maximum account size or
+when transaction account, signer, or compute limits require a smaller group.
+
 ## Which layer does what
 
 | Layer | Responsibility |

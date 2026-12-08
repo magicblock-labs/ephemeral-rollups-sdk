@@ -5,6 +5,7 @@ extern crate alloc;
 pub mod acl;
 pub mod consts;
 pub mod crank;
+pub mod delegation;
 pub mod magic_accounts;
 #[deprecated(note = "use `magic_accounts` instead")]
 pub use self::magic_accounts as ephemeral_accounts;
