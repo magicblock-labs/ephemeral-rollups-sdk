@@ -62,14 +62,13 @@ available through `getEphemeralAtaCodec` and `getGlobalVaultCodec`.
 
 ## Magic Account program migration
 
-Validator v1 and SDK 0.18.x use the legacy Magic program
-(`Magic11111111111111111111111111111111111111`). Validator v2 and SDK 0.20.x use
-the dedicated Magic Account program
-(`EphSystem1111111111111111111111111111111111`).
-
-For a gradual rollout, first deploy the Anchor program built with SDK 0.20.1 and
-the temporary `#[ephemeral_accounts]` bridge. The bridge accepts either program
-ID and dispatches to its matching instruction path, so clients can migrate to the
-dedicated program over time. After all clients have migrated, switch to
-`#[magic_accounts]`; the bridge is temporary and will be removed in a future SDK
-release.
+- **Old program:** Validator v1 and SDK 0.18.x use the legacy Magic program
+  (`Magic11111111111111111111111111111111111111`).
+- **New program:** Validator v2 and SDK 0.20.x use the dedicated Magic Account
+  program (`EphSystem1111111111111111111111111111111111`).
+- **During migration:** First deploy the Anchor program built with SDK 0.20.1 and
+  the temporary `#[ephemeral_accounts]` bridge. It accepts either program ID, so
+  existing clients can keep using the old ID while you update clients gradually.
+- **After migration:** Once all clients use the new ID, switch to
+  `#[magic_accounts]`. The bridge is temporary and will be removed in a future
+  SDK release.
