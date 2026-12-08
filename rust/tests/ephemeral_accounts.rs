@@ -63,6 +63,19 @@ pub struct MultiEphemeral<'info> {
     pub game_state: AccountInfo<'info>,
 }
 
+/// Scenario 5: Caller-provided program field still accepts both IDs.
+#[ephemeral_accounts]
+#[derive(Accounts)]
+pub struct ExplicitMagicAccountProgram<'info> {
+    #[account(mut, sponsor)]
+    pub payer: Signer<'info>,
+
+    #[account(mut, eph)]
+    pub state: AccountInfo<'info>,
+
+    pub magic_account_program: Program<'info, ephemeral_rollups_sdk::anchor::MagicAccountProgram>,
+}
+
 /// New API syntax is also typechecked with Anchor 1.2.2 types.
 #[magic_accounts]
 #[derive(Accounts)]
@@ -85,7 +98,7 @@ fn verify_wallet_sponsor(ctx: &CreateGameWalletSponsor<'_>) {
 
     // Auto-injected fields exist
     let _: &AccountInfo<'_> = &ctx.vault;
-    let _: &Program<'_, ephemeral_rollups_sdk::anchor::MagicAccountProgram> =
+    let _: &Interface<'_, ephemeral_rollups_sdk::anchor::MagicAccountProgram> =
         &ctx.magic_account_program;
 
     // Methods exist with correct signatures
@@ -103,7 +116,7 @@ fn verify_pda_sponsor(ctx: &CreateGamePdaSponsor<'_>) {
 
     // Auto-injected fields exist
     let _: &AccountInfo<'_> = &ctx.vault;
-    let _: &Program<'_, ephemeral_rollups_sdk::anchor::MagicAccountProgram> =
+    let _: &Interface<'_, ephemeral_rollups_sdk::anchor::MagicAccountProgram> =
         &ctx.magic_account_program;
 
     // Methods exist with correct signatures
@@ -121,7 +134,7 @@ fn verify_oncurve(ctx: &CreateTempOncurve<'_>) {
 
     // Auto-injected fields exist
     let _: &AccountInfo<'_> = &ctx.vault;
-    let _: &Program<'_, ephemeral_rollups_sdk::anchor::MagicAccountProgram> =
+    let _: &Interface<'_, ephemeral_rollups_sdk::anchor::MagicAccountProgram> =
         &ctx.magic_account_program;
 
     // Methods exist with correct signatures (named after temp_account field)
@@ -140,7 +153,7 @@ fn verify_multi(ctx: &MultiEphemeral<'_>) {
 
     // Auto-injected fields exist
     let _: &AccountInfo<'_> = &ctx.vault;
-    let _: &Program<'_, ephemeral_rollups_sdk::anchor::MagicAccountProgram> =
+    let _: &Interface<'_, ephemeral_rollups_sdk::anchor::MagicAccountProgram> =
         &ctx.magic_account_program;
 
     // Methods for player_state field
@@ -154,6 +167,12 @@ fn verify_multi(ctx: &MultiEphemeral<'_>) {
     let _: Result<()> = ctx.init_if_needed_ephemeral_game_state(1000u32);
     let _: Result<()> = ctx.resize_ephemeral_game_state(2000u32);
     let _: Result<()> = ctx.close_ephemeral_game_state();
+}
+
+fn verify_explicit_magic_account_program(ctx: &ExplicitMagicAccountProgram<'_>) {
+    let _: &Interface<'_, ephemeral_rollups_sdk::anchor::MagicAccountProgram> =
+        &ctx.magic_account_program;
+    let _: Result<()> = ctx.create_ephemeral_state(100u32);
 }
 
 fn verify_magic(ctx: &CreateMagicAccount<'_>) {
@@ -181,6 +200,7 @@ mod tests {
         let _ = verify_pda_sponsor as fn(&CreateGamePdaSponsor<'_>);
         let _ = verify_oncurve as fn(&CreateTempOncurve<'_>);
         let _ = verify_multi as fn(&MultiEphemeral<'_>);
+        let _ = verify_explicit_magic_account_program as fn(&ExplicitMagicAccountProgram<'_>);
         let _ = verify_magic as fn(&CreateMagicAccount<'_>);
     }
 }

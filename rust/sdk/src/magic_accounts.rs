@@ -45,11 +45,14 @@
 
 use crate::consts::MAGIC_ACCOUNT_PROGRAM_ID;
 use magicblock_magic_program_api::{
-    instruction::MagicAccountInstruction, MAGIC_ACCOUNT_RENT_PER_BYTE,
+    instruction::{MagicAccountInstruction, MagicBlockInstruction},
+    MAGIC_ACCOUNT_RENT_PER_BYTE,
 };
 use solana_program::{
     instruction::{AccountMeta, Instruction},
     program::invoke_signed,
+    program_error::ProgramError,
+    pubkey::Pubkey,
 };
 
 /// Account overhead in bytes (static account size in accountsdb).
@@ -88,6 +91,7 @@ pub struct MagicAccount<'a, 'info> {
     magic: &'a solana_program::account_info::AccountInfo<'info>,
     vault: &'a solana_program::account_info::AccountInfo<'info>,
     signer_seeds: &'a [&'a [&'a [u8]]],
+    program_id: Pubkey,
 }
 
 impl<'a, 'info> MagicAccount<'a, 'info> {
@@ -103,11 +107,26 @@ impl<'a, 'info> MagicAccount<'a, 'info> {
         magic: &'a solana_program::account_info::AccountInfo<'info>,
         vault: &'a solana_program::account_info::AccountInfo<'info>,
     ) -> Self {
+        Self::new_with_program_id(sponsor, magic, vault, MAGIC_ACCOUNT_PROGRAM_ID)
+    }
+
+    /// Creates a builder that uses the supplied Magic account program ID.
+    ///
+    /// The dedicated Magic Account program ID uses [`MagicAccountInstruction`]. The legacy
+    /// Magic program ID uses the compatible `MagicBlockInstruction` variants. Other IDs are
+    /// rejected when an operation is invoked.
+    pub fn new_with_program_id(
+        sponsor: &'a solana_program::account_info::AccountInfo<'info>,
+        magic: &'a solana_program::account_info::AccountInfo<'info>,
+        vault: &'a solana_program::account_info::AccountInfo<'info>,
+        program_id: Pubkey,
+    ) -> Self {
         Self {
             sponsor,
             magic,
             vault,
             signer_seeds: &[],
+            program_id,
         }
     }
 
@@ -160,15 +179,12 @@ impl<'a, 'info> MagicAccount<'a, 'info> {
         instruction: MagicAccountInstruction,
         magic_is_signer: bool,
     ) -> solana_program::entrypoint_deprecated::ProgramResult {
-        let ix = Instruction::new_with_bincode(
-            MAGIC_ACCOUNT_PROGRAM_ID,
-            &instruction,
-            vec![
-                AccountMeta::new(*self.sponsor.key, true),
-                AccountMeta::new(*self.magic.key, magic_is_signer),
-                AccountMeta::new(*self.vault.key, false),
-            ],
-        );
+        let accounts = vec![
+            AccountMeta::new(*self.sponsor.key, true),
+            AccountMeta::new(*self.magic.key, magic_is_signer),
+            AccountMeta::new(*self.vault.key, false),
+        ];
+        let ix = build_instruction(self.program_id, instruction, accounts)?;
 
         invoke_signed(
             &ix,
@@ -178,13 +194,50 @@ impl<'a, 'info> MagicAccount<'a, 'info> {
     }
 }
 
+fn build_instruction(
+    program_id: Pubkey,
+    instruction: MagicAccountInstruction,
+    accounts: Vec<AccountMeta>,
+) -> Result<Instruction, ProgramError> {
+    if program_id == MAGIC_ACCOUNT_PROGRAM_ID {
+        return Ok(Instruction::new_with_bincode(
+            MAGIC_ACCOUNT_PROGRAM_ID,
+            &instruction,
+            accounts,
+        ));
+    }
+
+    if program_id == crate::consts::MAGIC_PROGRAM_ID {
+        let legacy_instruction = match instruction {
+            MagicAccountInstruction::CreateMagicAccount { data_len } => {
+                MagicBlockInstruction::CreateMagicAccount { data_len }
+            }
+            MagicAccountInstruction::ResizeMagicAccount { new_data_len } => {
+                MagicBlockInstruction::ResizeMagicAccount { new_data_len }
+            }
+            MagicAccountInstruction::CloseMagicAccount => MagicBlockInstruction::CloseMagicAccount,
+        };
+        return Ok(Instruction::new_with_bincode(
+            crate::consts::MAGIC_PROGRAM_ID,
+            &legacy_instruction,
+            accounts,
+        ));
+    }
+
+    Err(ProgramError::IncorrectProgramId)
+}
+
 /// Legacy name for [`MagicAccount`].
 #[deprecated(note = "use `MagicAccount` instead")]
 pub use self::MagicAccount as EphemeralAccount;
 
 #[cfg(test)]
 mod tests {
-    use magicblock_magic_program_api::instruction::MagicAccountInstruction;
+    use super::build_instruction;
+    use magicblock_magic_program_api::instruction::{
+        MagicAccountInstruction, MagicBlockInstruction,
+    };
+    use solana_program::{instruction::AccountMeta, program_error::ProgramError};
 
     #[test]
     fn magic_account_instructions_use_dedicated_wire_encoding() {
@@ -220,5 +273,85 @@ mod tests {
             crate::consts::MAGIC_ACCOUNT_PROGRAM_ID,
             solana_program::pubkey!("EphSystem1111111111111111111111111111111111")
         );
+    }
+
+    #[test]
+    fn dedicated_program_uses_magic_account_instructions() {
+        let instruction = build_instruction(
+            crate::consts::MAGIC_ACCOUNT_PROGRAM_ID,
+            MagicAccountInstruction::CreateMagicAccount { data_len: 123 },
+            vec![],
+        )
+        .unwrap();
+
+        assert_eq!(
+            instruction.program_id,
+            crate::consts::MAGIC_ACCOUNT_PROGRAM_ID
+        );
+        assert_eq!(
+            instruction.data,
+            bincode::serialize(&MagicAccountInstruction::CreateMagicAccount { data_len: 123 })
+                .unwrap()
+        );
+    }
+
+    #[test]
+    fn legacy_program_uses_compatible_magicblock_instructions() {
+        let cases = [
+            (
+                MagicAccountInstruction::CreateMagicAccount { data_len: 123 },
+                MagicBlockInstruction::CreateMagicAccount { data_len: 123 },
+            ),
+            (
+                MagicAccountInstruction::ResizeMagicAccount { new_data_len: 456 },
+                MagicBlockInstruction::ResizeMagicAccount { new_data_len: 456 },
+            ),
+            (
+                MagicAccountInstruction::CloseMagicAccount,
+                MagicBlockInstruction::CloseMagicAccount,
+            ),
+        ];
+
+        for (current, legacy) in cases {
+            let instruction =
+                build_instruction(crate::consts::MAGIC_PROGRAM_ID, current, vec![]).unwrap();
+
+            assert_eq!(instruction.program_id, crate::consts::MAGIC_PROGRAM_ID);
+            assert_eq!(instruction.data, bincode::serialize(&legacy).unwrap());
+        }
+    }
+
+    #[test]
+    fn legacy_magicblock_instruction_bytes_match_sdk_018() {
+        let cases = [
+            (
+                MagicBlockInstruction::CreateMagicAccount { data_len: 123 },
+                vec![12, 0, 0, 0, 123, 0, 0, 0],
+            ),
+            (
+                MagicBlockInstruction::ResizeMagicAccount { new_data_len: 456 },
+                vec![13, 0, 0, 0, 200, 1, 0, 0],
+            ),
+            (MagicBlockInstruction::CloseMagicAccount, vec![14, 0, 0, 0]),
+        ];
+
+        for (instruction, expected) in cases {
+            assert_eq!(bincode::serialize(&instruction).unwrap(), expected);
+        }
+    }
+
+    #[test]
+    fn rejects_unrecognized_program_id() {
+        let error = build_instruction(
+            solana_program::pubkey!("11111111111111111111111111111111"),
+            MagicAccountInstruction::CloseMagicAccount,
+            vec![AccountMeta::new_readonly(
+                crate::consts::MAGIC_PROGRAM_ID,
+                false,
+            )],
+        )
+        .unwrap_err();
+
+        assert_eq!(error, ProgramError::IncorrectProgramId);
     }
 }

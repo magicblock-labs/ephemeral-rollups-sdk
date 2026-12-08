@@ -296,13 +296,23 @@ fn gen_pda_seeds(
 }
 
 /// Generates the `MagicAccount` builder call.
-fn gen_builder(sponsor: &Ident, magic: &Ident) -> TokenStream2 {
-    quote! {
-        ephemeral_rollups_sdk::magic_accounts::MagicAccount::new(
-            &self.#sponsor.to_account_info(),
-            &self.#magic.to_account_info(),
-            &self.vault.to_account_info(),
-        )
+fn gen_builder(sponsor: &Ident, magic: &Ident, naming: AccountNaming) -> TokenStream2 {
+    match naming {
+        AccountNaming::Magic => quote! {
+            ephemeral_rollups_sdk::magic_accounts::MagicAccount::new(
+                &self.#sponsor.to_account_info(),
+                &self.#magic.to_account_info(),
+                &self.vault.to_account_info(),
+            )
+        },
+        AccountNaming::Legacy => quote! {
+            ephemeral_rollups_sdk::magic_accounts::MagicAccount::new_with_program_id(
+                &self.#sponsor.to_account_info(),
+                &self.#magic.to_account_info(),
+                &self.vault.to_account_info(),
+                *self.magic_account_program.key,
+            )
+        },
     }
 }
 
@@ -311,8 +321,9 @@ fn gen_builder_with_seeds(
     sponsor: &Ident,
     magic: &Ident,
     seeds_code: Option<(TokenStream2, Vec<Ident>)>,
+    naming: AccountNaming,
 ) -> TokenStream2 {
-    let builder = gen_builder(sponsor, magic);
+    let builder = gen_builder(sponsor, magic, naming);
 
     match seeds_code {
         Some((setup, seed_vars)) => {
@@ -397,8 +408,8 @@ fn gen_account_methods(
             .map(|(code, var)| (code, vec![var]))
     };
 
-    let create_builder = gen_builder_with_seeds(spon_name, magic_name, create_seeds);
-    let modify_builder = gen_builder_with_seeds(spon_name, magic_name, modify_seeds);
+    let create_builder = gen_builder_with_seeds(spon_name, magic_name, create_seeds, naming);
+    let modify_builder = gen_builder_with_seeds(spon_name, magic_name, modify_seeds, naming);
 
     Ok(vec![
         quote! {
@@ -586,7 +597,12 @@ fn expand_accounts(item: TokenStream, naming: AccountNaming) -> TokenStream {
 
     for field in input.fields.iter() {
         let name = field.ident.as_ref().unwrap();
-        let ty = &field.ty;
+        let ty = if matches!(naming, AccountNaming::Legacy) && *name == "magic_account_program" {
+            quote! { anchor_lang::prelude::Interface<'info, ephemeral_rollups_sdk::anchor::MagicAccountProgram> }
+        } else {
+            let ty = &field.ty;
+            quote! { #ty }
+        };
         let mut attrs = field.attrs.clone();
 
         let is_magic = has_marker(field, naming.marker());
@@ -631,9 +647,14 @@ fn expand_accounts(item: TokenStream, naming: AccountNaming) -> TokenStream {
             });
         }
         if !ctx.has_magic_account_program {
-            new_fields.push(quote! {
-                pub magic_account_program: Program<'info, ephemeral_rollups_sdk::anchor::MagicAccountProgram>,
-            });
+            match naming {
+                AccountNaming::Magic => new_fields.push(quote! {
+                    pub magic_account_program: Program<'info, ephemeral_rollups_sdk::anchor::MagicAccountProgram>,
+                }),
+                AccountNaming::Legacy => new_fields.push(quote! {
+                    pub magic_account_program: anchor_lang::prelude::Interface<'info, ephemeral_rollups_sdk::anchor::MagicAccountProgram>,
+                }),
+            }
         }
     }
 
@@ -677,8 +698,11 @@ pub fn magic_accounts(_attr: TokenStream, item: TokenStream) -> TokenStream {
     expand_accounts(item, AccountNaming::Magic)
 }
 
-/// Legacy attribute macro. Use [`magic_accounts`] and the `magic` field marker.
-#[deprecated(note = "use `magic_accounts` with the `magic` field marker instead")]
+/// Temporary migration bridge. Accepts the legacy Magic program and the dedicated Magic Account
+/// program; use [`magic_accounts`] after all clients have migrated to the dedicated program.
+#[deprecated(
+    note = "temporary migration bridge for legacy and dedicated Magic Account program IDs; use `magic_accounts` after clients migrate"
+)]
 #[proc_macro_attribute]
 pub fn ephemeral_accounts(_attr: TokenStream, item: TokenStream) -> TokenStream {
     expand_accounts(item, AccountNaming::Legacy)

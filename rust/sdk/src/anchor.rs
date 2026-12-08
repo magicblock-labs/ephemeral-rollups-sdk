@@ -28,9 +28,36 @@ impl anchor_lang::Id for MagicProgram {
 
 pub struct MagicAccountProgram;
 
+static MAGIC_ACCOUNT_PROGRAM_IDS: [anchor_lang::prelude::Pubkey; 2] = [
+    anchor_lang::prelude::Pubkey::new_from_array(
+        crate::consts::MAGIC_ACCOUNT_PROGRAM_ID.to_bytes(),
+    ),
+    anchor_lang::prelude::Pubkey::new_from_array(crate::consts::MAGIC_PROGRAM_ID.to_bytes()),
+];
+
 impl anchor_lang::Id for MagicAccountProgram {
     fn id() -> anchor_lang::prelude::Pubkey {
         crate::consts::MAGIC_ACCOUNT_PROGRAM_ID.to_bytes().into()
+    }
+}
+
+impl anchor_lang::Ids for MagicAccountProgram {
+    fn ids() -> &'static [anchor_lang::prelude::Pubkey] {
+        &MAGIC_ACCOUNT_PROGRAM_IDS
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::MagicAccountProgram;
+
+    #[test]
+    fn magic_account_interface_accepts_both_program_ids() {
+        let ids = <MagicAccountProgram as anchor_lang::Ids>::ids();
+
+        assert!(ids.contains(&crate::consts::MAGIC_ACCOUNT_PROGRAM_ID.to_bytes().into()));
+        assert!(ids.contains(&crate::consts::MAGIC_PROGRAM_ID.to_bytes().into()));
+        assert!(!ids.contains(&anchor_lang::prelude::Pubkey::default()));
     }
 }
 
