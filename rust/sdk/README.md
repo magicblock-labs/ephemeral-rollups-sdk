@@ -17,6 +17,20 @@ future v1-compatible releases if breaking SDK changes are needed.
 The `0.20.x` line is separate and targets Validator v2. Version `1.0.0` is
 reserved for the planned major SDK redesign.
 
+## Magic Account program migration
+
+- **Old program:** Validator v1 and SDK 0.18.x use the legacy Magic program
+  (`Magic11111111111111111111111111111111111111`).
+- **New program:** Validator v2 and SDK 0.20.x use the dedicated Magic Account
+  program (`EphSystem1111111111111111111111111111111111`).
+- **During migration:** First deploy the Anchor program built with SDK 0.20.1 and
+  the temporary `#[ephemeral_accounts]` bridge. It accepts either program ID
+  (through Anchor's `Interface` type), so existing clients can keep using the old
+  ID while you update clients gradually.
+- **After migration:** Once all clients use the new ID, switch to
+  `#[magic_accounts]`. The bridge is temporary and will be removed in a future
+  SDK release.
+
 ## Features
 
 | Integration | Feature |
