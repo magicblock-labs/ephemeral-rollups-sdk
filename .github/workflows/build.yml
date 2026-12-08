@@ -62,6 +62,8 @@ jobs:
           cargo build
           cargo test
           cargo test -p ephemeral-rollups-sdk --features anchor --test ephemeral_seed_literals
+          cargo test -p ephemeral-rollups-sdk --features anchor,vrf --test anchor_vrf
+          cargo test -p ephemeral-rollups-sdk --features anchor-compat,vrf --test anchor_vrf
 
       - name: build all sensible features combinations
         working-directory: rust/sdk
