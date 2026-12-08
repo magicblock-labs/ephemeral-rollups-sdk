@@ -68,9 +68,16 @@ Split a batch when its combined payload exceeds Solana's maximum account size or
 when transaction account, signer, or compute limits require a smaller group.
 
 The source buffer described here exists only while accounts are being delegated.
-It is separate from the DLP `StateBuffer` used during settlement:
+It is separate from the DLP `PayloadBuffer` used during settlement:
 `CommitInline` carries settlement bytes in its instruction data, while
-`CommitStaged` reads bytes previously uploaded to a `StateBuffer`.
+`CommitStaged` reads a specific generation previously uploaded to a
+`PayloadBuffer`.
+
+A validator can reuse the same `PayloadBuffer` account across settlement
+intents. Each newer generation resets the active payload but keeps the account's
+allocated capacity. This avoids repeatedly creating, funding, and closing one
+buffer per commit. Fraud-proof flows temporarily lock a generation while the
+protocol still depends on it; Direct commits do not need that lock.
 
 ## Which layer does what
 
