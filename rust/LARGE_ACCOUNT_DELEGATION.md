@@ -67,6 +67,11 @@ rejected so the caller can perform the remaining growth calls first.
 Split a batch when its combined payload exceeds Solana's maximum account size or
 when transaction account, signer, or compute limits require a smaller group.
 
+The source buffer described here exists only while accounts are being delegated.
+It is separate from the DLP `StateBuffer` used during settlement:
+`CommitInline` carries settlement bytes in its instruction data, while
+`CommitStaged` reads bytes previously uploaded to a `StateBuffer`.
+
 ## Which layer does what
 
 | Layer | Responsibility |
