@@ -25,7 +25,9 @@ pub struct DelegateAccounts<'a> {
     pub delegation_cluster: &'a AccountView,
     pub protocol_fee_vault: &'a AccountView,
     pub surplus_vault: &'a AccountView,
-    pub source_buffer: &'a mut AccountView,
+    /// Shared source buffer used only when the combined payload is too large
+    /// for `DelegateInline`.
+    pub source_buffer: Option<&'a mut AccountView>,
     pub system_program: &'a AccountView,
 }
 
@@ -48,17 +50,21 @@ pub fn delegation_buffer_pda(
     .0
 }
 
-/// Delegates one account through the same shared-buffer path used by batches.
+/// Delegates one account through the same inline-or-staged path used by batches.
 pub fn delegate_account(accounts: DelegateAccounts<'_>, entry: DelegateEntry<'_>) -> ProgramResult {
     delegate_accounts(accounts, &mut [entry])
 }
 
-/// Delegates several accounts from one contiguous source buffer.
+/// Delegates several accounts using the smallest suitable DLP wire path.
+///
+/// Payloads up to [`dpi::instruction::MAX_INLINE_DELEGATE_PAYLOAD_LEN`] are carried directly
+/// in `DelegateInline`; `source_buffer` is ignored. Larger payloads use
+/// `DelegateStaged` and require the standard shared source buffer.
 pub fn delegate_accounts(
     mut accounts: DelegateAccounts<'_>,
     entries: &mut [DelegateEntry<'_>],
 ) -> ProgramResult {
-    let first = entries.first().ok_or(ProgramError::InvalidArgument)?;
+    entries.first().ok_or(ProgramError::InvalidArgument)?;
     if entries.len() > 16 {
         return Err(ProgramError::InvalidArgument);
     }
@@ -66,6 +72,34 @@ pub fn delegate_accounts(
         return Err(ProgramError::MissingRequiredSignature);
     }
 
+    let payload_len = entries.iter().try_fold(0usize, |len, entry| {
+        len.checked_add(entry.delegated_account.data_len())
+    });
+    let payload_len = payload_len.ok_or(ProgramError::InvalidArgument)?;
+
+    if payload_len <= dpi::instruction::MAX_INLINE_DELEGATE_PAYLOAD_LEN {
+        let mut data = Vec::with_capacity(1 + payload_len);
+        data.push(dpi::Instruction::DelegateInline as u8);
+        for entry in entries.iter() {
+            data.extend_from_slice(entry.delegated_account.try_borrow()?.as_ref());
+        }
+
+        return transfer_and_delegate(&mut accounts, entries, None, &data);
+    }
+
+    delegate_accounts_staged(&mut accounts, entries, payload_len)
+}
+
+fn delegate_accounts_staged(
+    accounts: &mut DelegateAccounts<'_>,
+    entries: &mut [DelegateEntry<'_>],
+    payload_len: usize,
+) -> ProgramResult {
+    let first = entries.first().ok_or(ProgramError::InvalidArgument)?;
+    let source_buffer = accounts
+        .source_buffer
+        .take()
+        .ok_or(ProgramError::NotEnoughAccountKeys)?;
     let (buffer_address, buffer_bump) = Address::find_program_address(
         &[
             DELEGATION_BUFFER_SEED,
@@ -73,7 +107,7 @@ pub fn delegate_accounts(
         ],
         accounts.owner_program.address(),
     );
-    if accounts.source_buffer.address() != &buffer_address {
+    if source_buffer.address() != &buffer_address {
         return Err(ProgramError::InvalidSeeds);
     }
     let buffer_bump = [buffer_bump];
@@ -82,15 +116,10 @@ pub fn delegate_accounts(
         Seed::from(first.delegated_account.address().as_ref()),
         Seed::from(&buffer_bump),
     ];
-
-    let payload_len = entries.iter().try_fold(0usize, |len, entry| {
-        len.checked_add(entry.delegated_account.data_len())
-    });
-    let payload_len = payload_len.ok_or(ProgramError::InvalidArgument)?;
-    ensure_source_buffer(&mut accounts, payload_len, &buffer_seeds)?;
+    ensure_source_buffer(accounts, source_buffer, payload_len, &buffer_seeds)?;
 
     {
-        let mut buffer = accounts.source_buffer.try_borrow_mut()?;
+        let mut buffer = source_buffer.try_borrow_mut()?;
         let mut offset = 0usize;
         for entry in entries.iter() {
             let data = entry.delegated_account.try_borrow()?;
@@ -102,6 +131,17 @@ pub fn delegate_accounts(
         }
     }
 
+    let data = [dpi::Instruction::DelegateStaged as u8];
+    transfer_and_delegate(accounts, entries, Some(source_buffer), &data)?;
+    close_pda_acc(accounts.payer, source_buffer)
+}
+
+fn transfer_and_delegate(
+    accounts: &mut DelegateAccounts<'_>,
+    entries: &mut [DelegateEntry<'_>],
+    source_buffer: Option<&AccountView>,
+    data: &[u8],
+) -> ProgramResult {
     for entry in entries.iter_mut() {
         entry.delegated_account.try_borrow_mut()?.fill(0);
         if !entry.delegated_account.owned_by(&pinocchio_system::ID) {
@@ -116,16 +156,21 @@ pub fn delegate_accounts(
         }
     }
 
-    let mut metas = Vec::with_capacity(7 + 2 * entries.len());
+    let mut metas =
+        Vec::with_capacity(6 + usize::from(source_buffer.is_some()) + 2 * entries.len());
     metas.extend_from_slice(&[
         InstructionAccount::writable_signer(accounts.payer.address()),
         InstructionAccount::readonly(accounts.owner_program.address()),
         InstructionAccount::readonly(accounts.delegation_cluster.address()),
         InstructionAccount::writable(accounts.protocol_fee_vault.address()),
         InstructionAccount::writable(accounts.surplus_vault.address()),
-        InstructionAccount::readonly(accounts.source_buffer.address()),
-        InstructionAccount::readonly(accounts.system_program.address()),
     ]);
+    if let Some(source_buffer) = source_buffer {
+        metas.push(InstructionAccount::readonly(source_buffer.address()));
+    }
+    metas.push(InstructionAccount::readonly(
+        accounts.system_program.address(),
+    ));
     for entry in entries.iter() {
         metas.push(InstructionAccount::writable_signer(
             entry.delegated_account.address(),
@@ -135,11 +180,10 @@ pub fn delegate_accounts(
         ));
     }
 
-    let data = [dpi::Instruction::Delegate as u8];
     let instruction = InstructionView {
         program_id: &dpi::ID,
         accounts: &metas,
-        data: &data,
+        data,
     };
     let mut account_infos = Vec::with_capacity(metas.len());
     account_infos.extend_from_slice(&[
@@ -148,9 +192,11 @@ pub fn delegate_accounts(
         accounts.delegation_cluster,
         accounts.protocol_fee_vault,
         accounts.surplus_vault,
-        &*accounts.source_buffer,
-        accounts.system_program,
     ]);
+    if let Some(source_buffer) = source_buffer {
+        account_infos.push(source_buffer);
+    }
+    account_infos.push(accounts.system_program);
     for entry in entries.iter() {
         account_infos.push(&*entry.delegated_account);
         account_infos.push(entry.delegation_state);
@@ -163,38 +209,33 @@ pub fn delegate_accounts(
         &instruction,
         &account_infos,
         &signers,
-    )?;
-
-    close_pda_acc(accounts.payer, accounts.source_buffer)
+    )
 }
 
 fn ensure_source_buffer(
-    accounts: &mut DelegateAccounts<'_>,
+    accounts: &DelegateAccounts<'_>,
+    source_buffer: &mut AccountView,
     payload_len: usize,
     buffer_seeds: &[Seed<'_>],
 ) -> ProgramResult {
-    if accounts.source_buffer.lamports() == 0 {
+    if source_buffer.lamports() == 0 {
         grow_account(
             accounts.owner_program.address(),
-            accounts.source_buffer,
+            source_buffer,
             Some(buffer_seeds),
             payload_len,
             accounts.payer,
             accounts.system_program,
         )?;
-    } else if !accounts
-        .source_buffer
-        .owned_by(accounts.owner_program.address())
-    {
+    } else if !source_buffer.owned_by(accounts.owner_program.address()) {
         return Err(ProgramError::InvalidAccountOwner);
     }
 
-    if accounts.source_buffer.data_len() < payload_len {
+    if source_buffer.data_len() < payload_len {
         return Err(ProgramError::AccountDataTooSmall);
     }
-    if accounts.source_buffer.data_len() > payload_len {
-        accounts
-            .source_buffer
+    if source_buffer.data_len() > payload_len {
+        source_buffer
             .resize(payload_len)
             .map_err(|_| ProgramError::AccountDataTooSmall)?;
     }
