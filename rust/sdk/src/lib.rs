@@ -5,6 +5,7 @@ pub mod cpi;
 #[cfg(feature = "crank")]
 pub mod crank;
 pub mod delegate_args;
+pub mod delegation;
 pub mod ephem;
 #[cfg(any(feature = "anchor", feature = "modular-sdk",))]
 pub mod magic_accounts;
