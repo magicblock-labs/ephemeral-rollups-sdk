@@ -2,12 +2,14 @@ use core::mem::MaybeUninit;
 
 use pinocchio::{
     cpi::{invoke_signed, Signer},
+    error::ProgramError,
     instruction::{InstructionAccount, InstructionView},
     AccountView, ProgramResult,
 };
 
 use crate::vrf::consts::{
     REQUEST_HIGH_PRIORITY_SCOPED_RANDOMNESS_DISCRIMINATOR, REQUEST_SCOPED_RANDOMNESS_DISCRIMINATOR,
+    VRF_PROGRAM_ID,
 };
 use crate::vrf::types::RequestRandomness;
 
@@ -26,6 +28,9 @@ const REQUEST_RANDOMNESS_ACCOUNTS: usize = 5;
 ///    [`DEFAULT_QUEUE`](crate::vrf::consts::DEFAULT_QUEUE)).
 /// 4. `system_program` — readonly.
 /// 5. `slot_hashes` — readonly; the `SlotHashes` sysvar.
+///
+/// `vrf_program` must be [`VRF_PROGRAM_ID`]; [`invoke_signed`](Self::invoke_signed)
+/// rejects any other program before signing with the program identity.
 pub struct RequestRandomnessCpi<'a> {
     pub payer: &'a AccountView,
     pub program_identity: &'a AccountView,
@@ -102,7 +107,15 @@ impl<'a> RequestRandomnessCpi<'a> {
     ///
     /// `data_buf` must be at least [`serialized_size`](Self::serialized_size)
     /// bytes long; the serialized instruction data is written into it.
+    ///
+    /// Returns [`ProgramError::IncorrectProgramId`] if `vrf_program` is not
+    /// [`VRF_PROGRAM_ID`], so the program identity signature can only be
+    /// forwarded to the real VRF program.
     pub fn invoke_signed(&self, data_buf: &mut [u8], signers: &[Signer<'_, '_>]) -> ProgramResult {
+        if self.vrf_program.address() != &VRF_PROGRAM_ID {
+            return Err(ProgramError::IncorrectProgramId);
+        }
+
         const UNINIT: MaybeUninit<InstructionAccount> = MaybeUninit::<InstructionAccount>::uninit();
         let mut account_metas = [UNINIT; REQUEST_RANDOMNESS_ACCOUNTS];
         let instruction = self.instruction(data_buf, &mut account_metas);
@@ -134,7 +147,6 @@ mod tests {
 
     use super::*;
     use crate::vrf::types::RequestRandomness;
-    use crate::vrf::VRF_PROGRAM_ID;
 
     fn runtime_account(address: Address, is_signer: u8, is_writable: u8) -> RuntimeAccount {
         RuntimeAccount {
@@ -226,5 +238,58 @@ mod tests {
             assert_eq!(got.is_signer, expected.is_signer);
             assert_eq!(got.is_writable, expected.is_writable);
         }
+
+        // The real VRF program passes the program-id check and reaches the CPI path.
+        let mut buf = vec![0u8; cpi.serialized_size()];
+        assert_ne!(
+            cpi.invoke_signed(&mut buf, &[]),
+            Err(ProgramError::IncorrectProgramId)
+        );
+        assert_eq!(buf, ix.data);
+    }
+
+    #[test]
+    fn invoke_signed_rejects_non_vrf_program() {
+        let mut payer = runtime_account(Address::new_from_array([5u8; 32]), 1, 1);
+        let mut identity = runtime_account(Address::new_from_array([6u8; 32]), 0, 0);
+        let mut oracle = runtime_account(Address::new_from_array([7u8; 32]), 0, 1);
+        let mut system = runtime_account(Address::new_from_array([0u8; 32]), 0, 0);
+        let mut slot_hashes = runtime_account(Address::new_from_array([8u8; 32]), 0, 0);
+        let mut attacker = runtime_account(Address::new_from_array([66u8; 32]), 0, 0);
+
+        let payer_view = unsafe { AccountView::new_unchecked(&mut payer as *mut RuntimeAccount) };
+        let identity_view =
+            unsafe { AccountView::new_unchecked(&mut identity as *mut RuntimeAccount) };
+        let oracle_view = unsafe { AccountView::new_unchecked(&mut oracle as *mut RuntimeAccount) };
+        let system_view = unsafe { AccountView::new_unchecked(&mut system as *mut RuntimeAccount) };
+        let slot_hashes_view =
+            unsafe { AccountView::new_unchecked(&mut slot_hashes as *mut RuntimeAccount) };
+        let attacker_view =
+            unsafe { AccountView::new_unchecked(&mut attacker as *mut RuntimeAccount) };
+
+        let cpi = RequestRandomnessCpi {
+            payer: &payer_view,
+            program_identity: &identity_view,
+            oracle_queue: &oracle_view,
+            system_program: &system_view,
+            slot_hashes: &slot_hashes_view,
+            vrf_program: &attacker_view,
+            request: RequestRandomness {
+                high_priority: false,
+                caller_seed: [0u8; 32],
+                callback_program_id: &Address::new_from_array([9u8; 32]),
+                callback_discriminator: &[1, 2, 3, 4],
+                callback_accounts_metas: &[],
+                callback_args: &[],
+            },
+        };
+
+        let mut data = vec![0u8; cpi.serialized_size()];
+        assert_eq!(
+            cpi.invoke_signed(&mut data, &[]),
+            Err(ProgramError::IncorrectProgramId)
+        );
+        // Rejected before the instruction data is serialized or any CPI is issued.
+        assert!(data.iter().all(|b| *b == 0));
     }
 }
