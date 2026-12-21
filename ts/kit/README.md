@@ -1,7 +1,7 @@
 # @magicblock-labs/ephemeral-rollups-kit
 
 Transaction helpers, delegation instructions, PDAs, token operations, and
-access control for `@solana/kit` 4.x.
+access control for `@solana/kit` 8.x.
 
 ```bash
 npm install @magicblock-labs/ephemeral-rollups-kit
@@ -23,6 +23,24 @@ const connection = await Connection.create(rpcUrl);
 
 Use the [web3.js package](../web3js/README.md) for `PublicKey` and web3.js
 transaction types; the two packages are not drop-in replacements.
+
+## Compute limits and priority fees
+
+Prepare the unsigned message after adding instructions and a fee payer.
+For a legacy or v0 message, the price is in micro-lamports per compute unit.
+
+```ts
+const prepared = await connection.prepareTransactionWithLatestBlockhash(message, {
+  computeUnitLimit: "estimate",
+  computeUnitPriceMicroLamports: 2_500n,
+});
+```
+
+Estimation simulates once with the selected blockhash and adds 10% headroom,
+up to the existing unit limit or 1,400,000 units. Failed simulations and
+missing usage estimates throw. Set a numeric limit to skip simulation.
+On clusters supporting v1, use `priorityFeeLamports` for the total fee
+instead of a per-unit price. Omit the options to keep the original budget.
 
 ## SPL token utilities
 

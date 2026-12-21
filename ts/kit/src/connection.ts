@@ -6,8 +6,11 @@ import {
   createSolanaRpc,
   createSolanaRpcSubscriptions,
   getBase64EncodedWireTransaction,
+  getTransactionMessageComputeUnitLimit,
+  setTransactionMessageComputeUnitLimit,
+  setTransactionMessageComputeUnitPrice,
+  setTransactionMessagePriorityFeeLamports,
   partiallySignTransaction,
-  pipe,
   Rpc,
   RpcSubscriptions,
   Signature,
@@ -41,6 +44,18 @@ import {
   parseOutboxAddresses,
   signatureFromReceipt,
 } from "./settlement";
+
+/** Optional overrides applied to an unsigned message before signing. */
+export interface TransactionBudget {
+  /** Simulate once for an estimate, or supply an explicit unit limit. */
+  computeUnitLimit?: number | "estimate";
+  /** Legacy and v0 only. Micro-lamports per compute unit. */
+  computeUnitPriceMicroLamports?: bigint;
+  /** V1 only. Total priority fee in lamports. */
+  priorityFeeLamports?: bigint;
+}
+
+const MAX_COMPUTE_UNITS = 1_400_000;
 
 /** Type representing a recent blockhash and its lifetime validity. */
 type LatestBlockhash = Readonly<{
@@ -232,6 +247,8 @@ export class Connection {
    * before signing or sending it.
    *
    * @param transaction - The transaction message to prepare, which must include a fee payer.
+   * @param budget - Optional compute and fee settings. Estimation uses the routed
+   * blockhash and respects an existing limit as a ceiling.
    * @returns A new `TransactionMessage` with the blockhash lifetime set, ready for signing or sending.
    *
    * @example
@@ -242,13 +259,83 @@ export class Connection {
    */
   public async prepareTransactionWithLatestBlockhash(
     transaction: TransactionMessage & TransactionMessageWithFeePayer,
+    budget: TransactionBudget = {},
   ) {
+    const {
+      computeUnitLimit,
+      computeUnitPriceMicroLamports,
+      priorityFeeLamports,
+    } = budget;
+    if (
+      computeUnitPriceMicroLamports !== undefined &&
+      transaction.version === 1
+    ) {
+      throw new Error("Use priorityFeeLamports for v1 transactions");
+    }
+    if (priorityFeeLamports !== undefined && transaction.version !== 1) {
+      throw new Error(
+        "Use computeUnitPriceMicroLamports for legacy and v0 transactions",
+      );
+    }
+    if (
+      typeof computeUnitLimit === "number" &&
+      (!Number.isInteger(computeUnitLimit) ||
+        computeUnitLimit <= 0 ||
+        computeUnitLimit > MAX_COMPUTE_UNITS)
+    ) {
+      throw new RangeError("computeUnitLimit must be between 1 and 1,400,000");
+    }
+    const fee = priorityFeeLamports ?? computeUnitPriceMicroLamports;
+    if (fee !== undefined && (fee < 0n || fee > 0xffff_ffff_ffff_ffffn)) {
+      throw new RangeError(
+        "Priority fee or compute unit price must fit in a u64",
+      );
+    }
+    const priced =
+      fee === undefined
+        ? transaction
+        : transaction.version === 1
+          ? setTransactionMessagePriorityFeeLamports(fee, transaction)
+          : setTransactionMessageComputeUnitPrice(fee, transaction);
+    const message =
+      typeof computeUnitLimit === "number"
+        ? setTransactionMessageComputeUnitLimit(computeUnitLimit, priced)
+        : priced;
     const latestBlockhash =
-      await this.getLatestBlockhashForTransaction(transaction);
-    transaction = pipe(transaction, (tx) =>
-      setTransactionMessageLifetimeUsingBlockhash(latestBlockhash, tx),
+      await this.getLatestBlockhashForTransaction(message);
+    const prepared = setTransactionMessageLifetimeUsingBlockhash(
+      latestBlockhash,
+      message,
     );
-    return transaction;
+    if (computeUnitLimit !== "estimate") return prepared;
+
+    // Replacing a router-selected blockhash can simulate against the wrong bank.
+    const ceiling =
+      getTransactionMessageComputeUnitLimit(prepared) ?? MAX_COMPUTE_UNITS;
+    const probe = setTransactionMessageComputeUnitLimit(ceiling, prepared);
+    const wire = getBase64EncodedWireTransaction(compileTransaction(probe));
+    const { value } = await this.rpc
+      .simulateTransaction(wire, {
+        encoding: "base64",
+        sigVerify: false,
+        replaceRecentBlockhash: false,
+      })
+      .send();
+    if (value.err !== null) {
+      throw new Error(
+        `Transaction simulation failed: ${JSON.stringify(value.err)}`,
+      );
+    }
+    const consumed = Number(value.unitsConsumed);
+    if (
+      !Number.isSafeInteger(consumed) ||
+      consumed <= 0 ||
+      consumed > ceiling
+    ) {
+      throw new Error("Invalid unitsConsumed in simulation response");
+    }
+    const units = Math.min(ceiling, Math.ceil((consumed * 11) / 10));
+    return setTransactionMessageComputeUnitLimit(units, prepared);
   }
 
   /**
