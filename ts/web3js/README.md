@@ -26,6 +26,26 @@ Use the [Kit package](../kit/README.md) for `@solana/kit` types and connections.
 
 [Integration guides](https://docs.magicblock.gg/)
 
+## SPL token authorities in program invocations
+
+When building inner instructions for a program-controlled account, pass
+`allowOwnerOffCurve: true` to `delegateSpl`, `delegateSplWithPrivateTransfer`,
+`transferSpl` or `withdrawSpl`. For example, to prepare a direct withdrawal:
+
+```ts
+const instructions = await withdrawSpl(vaultPda, mint, amount, {
+  idempotent: false,
+  allowOwnerOffCurve: true,
+  payer,
+  initAtasIfMissing: true,
+});
+```
+
+The owner program must invoke the spending instruction with `invoke_signed`
+and the PDA seeds. The authority remains a required signer. A PDA cannot
+sign a top-level transaction. Keep a wallet as the outer fee payer.
+Without this option the SDK keeps the existing wallet checks.
+
 ## SDK versioning for Validator v1 and v2
 
 The Rust and TypeScript SDKs share a version number.

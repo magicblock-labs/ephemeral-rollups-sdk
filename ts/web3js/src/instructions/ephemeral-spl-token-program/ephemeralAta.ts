@@ -33,27 +33,30 @@ import { encryptWithEd25519Recipient, ENCRYPTION_OVERHEAD } from "./crypto.js";
 // This prevents bundlers from pulling transitive deps like spl-token-group and
 // also avoids package.exports issues when targeting browsers.
 
-// Derive the Associated Token Account for a given mint/owner pair. Mirrors the
-// behavior of @solana/spl-token's getAssociatedTokenAddressSync.
-function getAssociatedTokenAddressSync(
+// Vaults, shuttles and recipients can own token accounts without signing.
+function deriveAta(
   mint: PublicKey,
   owner: PublicKey,
-  allowOwnerOffCurve: boolean = true,
-  programId: PublicKey = TOKEN_PROGRAM_ID,
-  associatedTokenProgramId: PublicKey = ASSOCIATED_TOKEN_PROGRAM_ID,
+  tokenProgram: PublicKey = TOKEN_PROGRAM_ID,
 ): PublicKey {
-  // If the owner is not on curve and off-curve owners are not allowed, throw.
-  // Note: Pass allowOwnerOffCurve=true when deriving ATAs for PDA owners (e.g., vaults).
-  // For regular wallet owners, the default false is used.
-  if (!allowOwnerOffCurve && !PublicKey.isOnCurve(owner)) {
-    throw new Error("Owner public key is off-curve");
-  }
-
   const [ata] = PublicKey.findProgramAddressSync(
-    [owner.toBuffer(), programId.toBuffer(), mint.toBuffer()],
-    associatedTokenProgramId,
+    [owner.toBuffer(), tokenProgram.toBuffer(), mint.toBuffer()],
+    ASSOCIATED_TOKEN_PROGRAM_ID,
   );
   return ata;
+}
+
+// A PDA authority needs its program to sign the inner instruction via CPI.
+function deriveAuthorityAta(
+  mint: PublicKey,
+  owner: PublicKey,
+  tokenProgram: PublicKey,
+  allowOwnerOffCurve?: boolean,
+): PublicKey {
+  if (allowOwnerOffCurve === true || PublicKey.isOnCurve(owner)) {
+    return deriveAta(mint, owner, tokenProgram);
+  }
+  throw new Error("Owner public key is off-curve");
 }
 
 // Build an idempotent ATA create instruction. Mirrors
@@ -314,7 +317,7 @@ export function deriveVaultAta(
   vault: PublicKey,
   tokenProgram: PublicKey = TOKEN_PROGRAM_ID,
 ): PublicKey {
-  return getAssociatedTokenAddressSync(mint, vault, true, tokenProgram);
+  return deriveAta(mint, vault, tokenProgram);
 }
 
 /**
@@ -373,12 +376,7 @@ export function deriveShuttleWalletAta(
   shuttleEphemeralAta: PublicKey,
   tokenProgram: PublicKey = TOKEN_PROGRAM_ID,
 ): PublicKey {
-  return getAssociatedTokenAddressSync(
-    mint,
-    shuttleEphemeralAta,
-    true,
-    tokenProgram,
-  );
+  return deriveAta(mint, shuttleEphemeralAta, tokenProgram);
 }
 
 // ---------------------------------------------------------------------------
@@ -988,12 +986,7 @@ export function depositAndDelegateShuttleWithMergeToEncryptedDestinationIx(
   const [rentPda] = deriveRentPda();
   const [vault] = deriveVault(mint);
   const vaultAta = deriveVaultAta(mint, vault, tokenProgram);
-  const destinationAta = getAssociatedTokenAddressSync(
-    mint,
-    destinationOwner,
-    true,
-    tokenProgram,
-  );
+  const destinationAta = deriveAta(mint, destinationOwner, tokenProgram);
 
   const encrypt = (key: PublicKey): Buffer => {
     const encrypted = encryptWithEd25519Recipient(key.toBytes(), validator);
@@ -1075,12 +1068,7 @@ export function ensureMagicAtaDestinationIx(
   mint: PublicKey,
   tokenProgram: PublicKey = TOKEN_PROGRAM_ID,
 ): TransactionInstruction {
-  const destinationAta = getAssociatedTokenAddressSync(
-    mint,
-    destinationOwner,
-    true,
-    tokenProgram,
-  );
+  const destinationAta = deriveAta(mint, destinationOwner, tokenProgram);
 
   return new TransactionInstruction({
     programId: EPHEMERAL_SPL_TOKEN_PROGRAM_ID,
@@ -1332,6 +1320,8 @@ export function undelegateAndCloseShuttleEphemeralAtaIx(
  * @param owner - The owner account
  * @param mint - The mint account
  * @param amount - The amount of tokens to withdraw
+ * @param tokenProgram - Token program for the mint
+ * @param allowOwnerOffCurve - Allow a PDA signer for CPI
  * @returns The withdraw SPL tokens instruction
  */
 export function withdrawSplIx(
@@ -1339,15 +1329,16 @@ export function withdrawSplIx(
   mint: PublicKey,
   amount: bigint,
   tokenProgram: PublicKey = TOKEN_PROGRAM_ID,
+  allowOwnerOffCurve = false,
 ): TransactionInstruction {
   const [ephemeralAta] = deriveEphemeralAta(owner, mint);
   const [vault] = deriveVault(mint);
   const vaultAta = deriveVaultAta(mint, vault, tokenProgram);
-  const userDestAta = getAssociatedTokenAddressSync(
+  const userDestAta = deriveAuthorityAta(
     mint,
     owner,
-    false,
     tokenProgram,
+    allowOwnerOffCurve,
   );
 
   return new TransactionInstruction({
@@ -1376,7 +1367,7 @@ export function undelegateIx(
   owner: PublicKey,
   mint: PublicKey,
 ): TransactionInstruction {
-  const userAta = getAssociatedTokenAddressSync(mint, owner);
+  const userAta = deriveAta(mint, owner);
   const [ephemeralAta] = deriveEphemeralAta(owner, mint);
 
   return new TransactionInstruction({
@@ -1545,6 +1536,8 @@ export function undelegateEataPermissionIx(
 // ---------------------------------------------------------------------------
 
 export interface DelegateSplOptions {
+  /** Allow a PDA authority when its program signs via CPI. Defaults to false. */
+  allowOwnerOffCurve?: boolean;
   payer?: PublicKey;
   validator?: PublicKey;
   tokenProgram?: PublicKey;
@@ -1594,6 +1587,8 @@ export interface TransferSplOptions {
   visibility: TransferVisibility;
   fromBalance: TransferBalance;
   toBalance: TransferBalance;
+  /** Allow a PDA authority when its program signs via CPI. Defaults to false. */
+  allowOwnerOffCurve?: boolean;
   payer?: PublicKey;
   validator?: PublicKey;
   tokenProgram?: PublicKey;
@@ -1638,11 +1633,11 @@ async function buildDelegateSplInstructions(
   const [ephemeralAta] = deriveEphemeralAta(owner, mint);
   const [vault] = deriveVault(mint);
   const vaultAta = deriveVaultAta(mint, vault, tokenProgram);
-  const ownerAta = getAssociatedTokenAddressSync(
+  const ownerAta = deriveAuthorityAta(
     mint,
     owner,
-    false,
     tokenProgram,
+    opts?.allowOwnerOffCurve,
   );
 
   if (initIfMissing) {
@@ -1698,11 +1693,11 @@ async function buildIdempotentDelegateSplInstructions(
   const [ephemeralAta] = deriveEphemeralAta(owner, mint);
   const [vault] = deriveVault(mint);
   const vaultAta = deriveVaultAta(mint, vault, tokenProgram);
-  const ownerAta = getAssociatedTokenAddressSync(
+  const ownerAta = deriveAuthorityAta(
     mint,
     owner,
-    false,
     tokenProgram,
+    opts?.allowOwnerOffCurve,
   );
 
   const [shuttleEphemeralAta] = deriveShuttleEphemeralAta(
@@ -1837,11 +1832,11 @@ export async function delegateSplWithPrivateTransfer(
   const [vault] = deriveVault(mint);
   const vaultAta = deriveVaultAta(mint, vault, tokenProgram);
   const [queue] = deriveTransferQueue(mint, validator);
-  const ownerAta = getAssociatedTokenAddressSync(
+  const ownerAta = deriveAuthorityAta(
     mint,
     owner,
-    false,
     tokenProgram,
+    opts?.allowOwnerOffCurve,
   );
   const [shuttleEphemeralAta] = deriveShuttleEphemeralAta(
     owner,
@@ -1940,11 +1935,11 @@ export async function transferSpl(
   const clientRefId = opts.privateTransfer?.clientRefId;
 
   const fromAta = () =>
-    getAssociatedTokenAddressSync(mint, from, false, tokenProgram);
+    deriveAuthorityAta(mint, from, tokenProgram, opts.allowOwnerOffCurve);
   const toAta = () =>
     // The destination is an account meta, not a transaction signer. It can
     // therefore be a PDA owned by another program.
-    getAssociatedTokenAddressSync(mint, to, true, tokenProgram);
+    deriveAta(mint, to, tokenProgram);
 
   if (opts.fromBalance === "ephemeral") {
     switch (opts.visibility) {
@@ -2242,11 +2237,11 @@ async function buildIdempotentWithdrawSplInstructions(
   const instructions: TransactionInstruction[] = [];
 
   const [ephemeralAta] = deriveEphemeralAta(owner, mint);
-  const ownerAta = getAssociatedTokenAddressSync(
+  const ownerAta = deriveAuthorityAta(
     mint,
     owner,
-    false,
     tokenProgram,
+    opts?.allowOwnerOffCurve,
   );
   const [shuttleEphemeralAta] = deriveShuttleEphemeralAta(
     owner,
@@ -2317,11 +2312,11 @@ export async function withdrawSpl(
     const instructions: TransactionInstruction[] = [];
     if (opts?.initAtasIfMissing === true) {
       const payer = opts.payer ?? owner;
-      const ownerAta = getAssociatedTokenAddressSync(
+      const ownerAta = deriveAuthorityAta(
         mint,
         owner,
-        false,
         tokenProgram,
+        opts.allowOwnerOffCurve,
       );
       instructions.push(
         createAssociatedTokenAccountIdempotentInstruction(
@@ -2333,7 +2328,9 @@ export async function withdrawSpl(
         ),
       );
     }
-    instructions.push(withdrawSplIx(owner, mint, amount, tokenProgram));
+    instructions.push(
+      withdrawSplIx(owner, mint, amount, tokenProgram, opts.allowOwnerOffCurve),
+    );
     return instructions;
   }
 
