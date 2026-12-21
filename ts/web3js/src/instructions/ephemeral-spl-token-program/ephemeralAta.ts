@@ -1942,7 +1942,9 @@ export async function transferSpl(
   const fromAta = () =>
     getAssociatedTokenAddressSync(mint, from, false, tokenProgram);
   const toAta = () =>
-    getAssociatedTokenAddressSync(mint, to, false, tokenProgram);
+    // The destination is an account meta, not a transaction signer. It can
+    // therefore be a PDA owned by another program.
+    getAssociatedTokenAddressSync(mint, to, true, tokenProgram);
 
   if (opts.fromBalance === "ephemeral") {
     switch (opts.visibility) {

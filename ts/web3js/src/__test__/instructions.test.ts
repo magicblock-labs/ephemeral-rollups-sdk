@@ -56,6 +56,7 @@ import {
   withdrawSpl,
 } from "../instructions/ephemeral-spl-token-program";
 import {
+  ASSOCIATED_TOKEN_PROGRAM_ID,
   DELEGATION_PROGRAM_ID,
   EPHEMERAL_VAULT_ID,
   EPHEMERAL_SPL_TOKEN_PROGRAM_ID,
@@ -1420,6 +1421,35 @@ describe("Exposed Instructions (web3.js)", () => {
       expect(suffixField).toHaveLength(68);
       expect(endOffset).toBe(data.length);
     });
+
+    it.each([TOKEN_PROGRAM_ID, TOKEN_2022_PROGRAM_ID])(
+      "derives the off-curve public destination ATA with token program %s",
+      async (tokenProgram) => {
+        const [destination] = PublicKey.findProgramAddressSync(
+          [Buffer.from("public_destination"), mint.toBuffer()],
+          EPHEMERAL_SPL_TOKEN_PROGRAM_ID,
+        );
+        const [expectedDestinationAta] = PublicKey.findProgramAddressSync(
+          [destination.toBuffer(), tokenProgram.toBuffer(), mint.toBuffer()],
+          ASSOCIATED_TOKEN_PROGRAM_ID,
+        );
+
+        expect(PublicKey.isOnCurve(destination.toBuffer())).toBe(false);
+
+        const instructions = await transferSpl(from, destination, mint, 25n, {
+          visibility: "public",
+          fromBalance: "base",
+          toBalance: "base",
+          validator,
+          tokenProgram,
+        });
+
+        expect(instructions).toHaveLength(1);
+        expect(
+          instructions[0].keys[1].pubkey.equals(expectedDestinationAta),
+        ).toBe(true);
+      },
+    );
 
     it("should use the shuttle private transfer instruction for private base-to-base transfers", async () => {
       const [fromEphemeralAta] = deriveEphemeralAta(from, mint);
