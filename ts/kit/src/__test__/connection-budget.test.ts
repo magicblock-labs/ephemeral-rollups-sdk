@@ -5,10 +5,14 @@ import {
   appendTransactionMessageInstruction,
   blockhash,
   createTransactionMessage,
+  getTransactionDecoder,
+  getCompiledTransactionMessageDecoder,
+  decompileTransactionMessage,
   getTransactionMessageComputeUnitLimit,
   getTransactionMessageComputeUnitPrice,
   getTransactionMessagePriorityFeeLamports,
   setTransactionMessageComputeUnitLimit,
+  setTransactionMessageComputeUnitPrice,
   setTransactionMessageFeePayer,
 } from "@solana/kit";
 import { Connection } from "../connection";
@@ -27,7 +31,11 @@ function message(version: "legacy" | 0 | 1) {
   );
 }
 
-function stubRouterRpc(unitsConsumed: number | undefined, err: unknown = null) {
+function stubRouterRpc(
+  unitsConsumed: number | undefined,
+  err: unknown = null,
+  onSimulationWire?: (wire: string) => void,
+) {
   const methods: string[] = [];
   vi.stubGlobal("fetch", async (_url: string, init: RequestInit) => {
     const request = JSON.parse(String(init.body)) as {
@@ -49,6 +57,7 @@ function stubRouterRpc(unitsConsumed: number | undefined, err: unknown = null) {
       replaceRecentBlockhash: false,
       sigVerify: false,
     });
+    onSimulationWire?.(request.params[0]);
     return Response.json({
       jsonrpc: "2.0",
       id: request.id,
@@ -56,6 +65,16 @@ function stubRouterRpc(unitsConsumed: number | undefined, err: unknown = null) {
     });
   });
   return methods;
+}
+
+function decodeProbe(wire: string) {
+  const bytes = Uint8Array.from(atob(wire), (char) => char.charCodeAt(0));
+  const tx = getTransactionDecoder().decode(bytes);
+  const compiled = getCompiledTransactionMessageDecoder().decode(
+    tx.messageBytes,
+  );
+  if (compiled.version !== 0) throw new Error("Expected a v0 probe");
+  return decompileTransactionMessage(compiled);
 }
 
 afterEach(() => vi.unstubAllGlobals());
@@ -104,6 +123,45 @@ describe("Connection transaction budgets", () => {
 
     expect(getTransactionMessageComputeUnitLimit(prepared)).toBe(1_400_000);
     expect(methods).toHaveLength(3);
+  });
+
+  it("caps the probe and zeroes the per-unit price only during simulation", async () => {
+    // Construct an oversized instruction as received from another builder.
+    const data = new Uint8Array(5);
+    data[0] = 2;
+    new DataView(data.buffer).setUint32(1, 2_000_000, true);
+    const base = setTransactionMessageFeePayer(
+      payer,
+      createTransactionMessage({ version: 0 }),
+    );
+    const input = setTransactionMessageComputeUnitPrice(
+      5_000n,
+      appendTransactionMessageInstruction(
+        {
+          programAddress: address(
+            "ComputeBudget111111111111111111111111111111",
+          ),
+          data,
+        },
+        base,
+      ),
+    );
+    const inspect = vi.fn((wire: string) => {
+      const probe = decodeProbe(wire);
+      expect(getTransactionMessageComputeUnitLimit(probe)).toBe(1_400_000);
+      expect(getTransactionMessageComputeUnitPrice(probe)).toBe(0n);
+      expect(probe.instructions).toHaveLength(input.instructions.length);
+    });
+    stubRouterRpc(100_000, null, inspect);
+    const connection = await Connection.create("http://127.0.0.1:8899/");
+    const prepared = await connection.prepareTransactionWithLatestBlockhash(
+      input,
+      { computeUnitLimit: "estimate" },
+    );
+    expect(inspect).toHaveBeenCalledOnce();
+    if (prepared.version !== 0) throw new Error("Expected v0");
+    expect(getTransactionMessageComputeUnitLimit(prepared)).toBe(110_000);
+    expect(getTransactionMessageComputeUnitPrice(prepared)).toBe(5_000n);
   });
 
   it("preserves a lower caller-supplied ceiling on v1", async () => {

@@ -7,6 +7,7 @@ import {
   createSolanaRpcSubscriptions,
   getBase64EncodedWireTransaction,
   getTransactionMessageComputeUnitLimit,
+  getTransactionMessageComputeUnitPrice,
   setTransactionMessageComputeUnitLimit,
   setTransactionMessageComputeUnitPrice,
   setTransactionMessagePriorityFeeLamports,
@@ -310,9 +311,21 @@ export class Connection {
     if (computeUnitLimit !== "estimate") return prepared;
 
     // Replacing a router-selected blockhash can simulate against the wrong bank.
-    const ceiling =
-      getTransactionMessageComputeUnitLimit(prepared) ?? MAX_COMPUTE_UNITS;
-    const probe = setTransactionMessageComputeUnitLimit(ceiling, prepared);
+    const ceiling = Math.min(
+      MAX_COMPUTE_UNITS,
+      getTransactionMessageComputeUnitLimit(prepared) ?? MAX_COMPUTE_UNITS,
+    );
+    // The probe's higher limit would inflate a per-unit fee. Keep the
+    // instruction in place so programs inspecting instruction indices see it.
+    const simulationMessage =
+      prepared.version !== 1 &&
+      getTransactionMessageComputeUnitPrice(prepared) !== undefined
+        ? setTransactionMessageComputeUnitPrice(0n, prepared)
+        : prepared;
+    const probe = setTransactionMessageComputeUnitLimit(
+      ceiling,
+      simulationMessage,
+    );
     const wire = getBase64EncodedWireTransaction(compileTransaction(probe));
     const { value } = await this.rpc
       .simulateTransaction(wire, {
