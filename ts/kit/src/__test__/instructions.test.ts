@@ -1052,15 +1052,11 @@ describe("Exposed Instructions (@solana/kit)", () => {
       expect(data.readUInt32LE(1)).toBe(7);
       expect(data.readBigUInt64LE(5)).toBe(1n);
 
-      const [validatorField, nextOffset] = readLengthPrefixedField(data, 13);
-      const [destinationField, suffixOffset] = readLengthPrefixedField(
-        data,
-        nextOffset,
-      );
-      const [suffixField, endOffset] = readLengthPrefixedField(
-        data,
-        suffixOffset,
-      );
+      expect(data[13]).toBe(1); // exactOut
+      const destinationField = data.subarray(14, 94);
+      expect(data[94]).toBe(1); // validator is present
+      const validatorField = data.subarray(95, 127);
+      const [suffixField, endOffset] = readLengthPrefixedField(data, 127);
 
       expect(
         validatorField.equals(Buffer.from(addressEncoder.encode(validator))),
@@ -1236,15 +1232,11 @@ describe("Exposed Instructions (@solana/kit)", () => {
       expect(data.readUInt32LE(1)).toBe(7);
       expect(data.readBigUInt64LE(5)).toBe(25n);
 
-      const [validatorField, nextOffset] = readLengthPrefixedField(data, 13);
-      const [destinationField, suffixOffset] = readLengthPrefixedField(
-        data,
-        nextOffset,
-      );
-      const [suffixField, endOffset] = readLengthPrefixedField(
-        data,
-        suffixOffset,
-      );
+      expect(data[13]).toBe(1); // exactOut
+      const destinationField = data.subarray(14, 94);
+      expect(data[94]).toBe(1); // validator is present
+      const validatorField = data.subarray(95, 127);
+      const [suffixField, endOffset] = readLengthPrefixedField(data, 127);
 
       expect(
         validatorField.equals(Buffer.from(addressEncoder.encode(validator))),
@@ -1252,6 +1244,20 @@ describe("Exposed Instructions (@solana/kit)", () => {
       expect(destinationField).toHaveLength(80);
       expect(suffixField).toHaveLength(68);
       expect(endOffset).toBe(data.length);
+    });
+
+    it("should encode exactOut = false for private transfers", async () => {
+      const instructions = await transferSpl(from, to, mint, 25n, {
+        visibility: "private",
+        fromBalance: "base",
+        toBalance: "base",
+        validator,
+        privateTransfer: { exactOut: false },
+      });
+
+      const ix = instructions[instructions.length - 1];
+      expect(ix.data?.[0]).toBe(25);
+      expect(ix.data?.[13]).toBe(0);
     });
 
     it("should append clientRefId to the encrypted private transfer suffix when provided", async () => {
@@ -1270,9 +1276,7 @@ describe("Exposed Instructions (@solana/kit)", () => {
       });
 
       const data = Buffer.from(instructions[2].data ?? []);
-      const [, nextOffset] = readLengthPrefixedField(data, 13);
-      const [, suffixOffset] = readLengthPrefixedField(data, nextOffset);
-      const [suffixField] = readLengthPrefixedField(data, suffixOffset);
+      const [suffixField] = readLengthPrefixedField(data, 127);
 
       expect(suffixField).toHaveLength(76);
     });

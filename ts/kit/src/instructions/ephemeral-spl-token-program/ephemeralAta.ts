@@ -804,6 +804,7 @@ export async function depositAndDelegateShuttleEphemeralAtaWithMergeAndPrivateTr
   validator?: Address,
   clientRefId?: bigint,
   tokenProgram: Address = TOKEN_PROGRAM_ID,
+  exactOut: boolean = true,
 ): Promise<Instruction> {
   if (
     !Number.isInteger(shuttleId) ||
@@ -857,8 +858,10 @@ export async function depositAndDelegateShuttleEphemeralAtaWithMergeAndPrivateTr
     Buffer.from([25]),
     u32leBuffer(shuttleId),
     u64leBuffer(amount),
-    encodeLengthPrefixedBytes(new Uint8Array(addressEncoder.encode(validator))),
-    encodeLengthPrefixedBytes(encryptedDestination),
+    Buffer.from([exactOut ? 1 : 0]),
+    encryptedDestination,
+    Buffer.from([1]),
+    Buffer.from(addressEncoder.encode(validator)),
     encodeLengthPrefixedBytes(encryptedSuffix),
   ]);
 
@@ -1499,6 +1502,7 @@ export interface DelegateSplWithPrivateTransferOptions
   maxDelayMs?: bigint;
   split?: number;
   clientRefId?: bigint;
+  exactOut?: boolean;
   initTransferQueueIfMissing?: boolean;
 }
 
@@ -1522,6 +1526,7 @@ export interface TransferSplPrivateOptions {
   maxDelayMs?: bigint;
   split?: number;
   clientRefId?: bigint;
+  exactOut?: boolean;
 }
 
 export interface TransferSplOptions {
@@ -1769,6 +1774,7 @@ export async function delegateSplWithPrivateTransfer(
   const shuttleId = opts?.shuttleId ?? randomShuttleId();
   const minDelayMs = opts?.minDelayMs ?? 0n;
   const maxDelayMs = opts?.maxDelayMs ?? minDelayMs;
+  const exactOut = opts?.exactOut ?? true;
   const split = opts?.split ?? 1;
   const clientRefId = opts?.clientRefId;
 
@@ -1857,6 +1863,7 @@ export async function delegateSplWithPrivateTransfer(
       validator,
       clientRefId,
       tokenProgram,
+      exactOut,
     ),
   );
 
@@ -1879,6 +1886,7 @@ export async function transferSpl(
   const shuttleId = opts.shuttleId ?? randomShuttleId();
   const minDelayMs = opts.privateTransfer?.minDelayMs ?? 0n;
   const maxDelayMs = opts.privateTransfer?.maxDelayMs ?? minDelayMs;
+  const exactOut = opts.privateTransfer?.exactOut ?? true;
   const split = opts.privateTransfer?.split ?? 1;
   const clientRefId = opts.privateTransfer?.clientRefId;
 
@@ -2083,6 +2091,7 @@ export async function transferSpl(
             validator,
             clientRefId,
             tokenProgram,
+            exactOut,
           ),
         ];
       }
