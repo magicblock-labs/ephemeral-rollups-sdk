@@ -38,8 +38,10 @@ import {
   deriveLamportsPda,
   deriveTransferQueue,
   deriveRentPda,
+  deriveShuttleWalletAta,
   deriveStashPda,
   deriveVault,
+  deriveVaultAta,
   ensureTransferQueueCrankIx,
   initEphemeralAtaIx,
   initTransferQueueIx,
@@ -47,6 +49,7 @@ import {
   initRentPdaIx,
   lamportsDelegatedTransferIx,
   processPendingTransferQueueRefillIx,
+  recoverAndCloseShuttleToOwnerIx,
   schedulePrivateTransferIx,
   transferSpl,
   undelegateAndCloseShuttleEphemeralAtaIx,
@@ -1824,6 +1827,93 @@ describe("Exposed Instructions (@solana/kit)", () => {
       expect(instruction.accounts?.[5].address).toBe(destinationAta);
       expect(instruction.accounts?.[5].role).toBe(AccountRole.WRITABLE);
       expect(Array.from(instruction.data ?? [])).toEqual([14, 3]);
+    });
+  });
+
+  describe("recoverAndCloseShuttleToOwnerIx (Ephemeral SPL Token Program)", () => {
+    // Accounts of a recovery that landed on devnet:
+    // dArwufxxK28kL8LVrLRN6iRjgLQV626PSBTyWziGrVNs7D2dSRkbiLjWu6A3kdEMtKDsMJSzJh9zGaSQwCPKefi
+    const rentReimbursement = address(
+      "4RvdEGaUyChj3AketeBZoY1EotNtPveMFUXL8DVetrAp",
+    );
+    const shuttleEphemeralAta = address(
+      "DECEx59oHbyRYXyGTh5WhjVnPBQiwTavTkCDLbszwiKk",
+    );
+    const destinationAta = address(
+      "5L3vsDx7xhCTZzjNr3vfa9XyQmdGSCB5e9DKBZ8EFLAf",
+    );
+    const mint = address("So11111111111111111111111111111111111111112");
+
+    it("should match the accounts of a landed recovery", async () => {
+      const instruction = await recoverAndCloseShuttleToOwnerIx(
+        rentReimbursement,
+        shuttleEphemeralAta,
+        destinationAta,
+        mint,
+      );
+
+      expect(instruction.accounts).toEqual([
+        {
+          address: "4RvdEGaUyChj3AketeBZoY1EotNtPveMFUXL8DVetrAp",
+          role: AccountRole.WRITABLE,
+        },
+        {
+          address: "DECEx59oHbyRYXyGTh5WhjVnPBQiwTavTkCDLbszwiKk",
+          role: AccountRole.WRITABLE,
+        },
+        {
+          address: "2fwfq9NVHbvfwzbVo9JZHNvnkp5a317SGDyX5YgjG1Ka",
+          role: AccountRole.WRITABLE,
+        },
+        {
+          address: "XnfLxMp4koh8TZwXRNt12gsGYNKEdmMFZXpz3QP5LxD",
+          role: AccountRole.WRITABLE,
+        },
+        {
+          address: "5L3vsDx7xhCTZzjNr3vfa9XyQmdGSCB5e9DKBZ8EFLAf",
+          role: AccountRole.WRITABLE,
+        },
+        {
+          address: "So11111111111111111111111111111111111111112",
+          role: AccountRole.READONLY,
+        },
+        {
+          address: "8hJLJSY3xoAhQrT1jmJ3tN94VhcrtVc1iasZEP9aVLA4",
+          role: AccountRole.READONLY,
+        },
+        {
+          address: "BhaYZFDmbfNWaebASH9J7xw23GLVnQmLyHJqXivvwM3p",
+          role: AccountRole.WRITABLE,
+        },
+        {
+          address: "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+          role: AccountRole.READONLY,
+        },
+      ]);
+      expect(instruction.programAddress).toBe(EPHEMERAL_SPL_TOKEN_PROGRAM_ID);
+      expect(Array.from(instruction.data ?? [])).toEqual([32]);
+    });
+
+    it("should derive the token accounts with the given token program", async () => {
+      const tokenProgram = address(
+        "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb",
+      );
+      const [vault] = await deriveVault(mint);
+      const instruction = await recoverAndCloseShuttleToOwnerIx(
+        rentReimbursement,
+        shuttleEphemeralAta,
+        destinationAta,
+        mint,
+        tokenProgram,
+      );
+
+      expect(instruction.accounts?.[3].address).toBe(
+        await deriveShuttleWalletAta(mint, shuttleEphemeralAta, tokenProgram),
+      );
+      expect(instruction.accounts?.[7].address).toBe(
+        await deriveVaultAta(mint, vault, tokenProgram),
+      );
+      expect(instruction.accounts?.[8].address).toBe(tokenProgram);
     });
   });
 

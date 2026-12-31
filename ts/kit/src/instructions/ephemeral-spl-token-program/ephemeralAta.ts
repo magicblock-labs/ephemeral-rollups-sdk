@@ -1265,6 +1265,50 @@ export function undelegateAndCloseShuttleEphemeralAtaIx(
 }
 
 /**
+ * Recover a shuttle that is back on the base layer but was never merged or
+ * closed. Sends its full balance to the owner's token account and closes the
+ * shuttle accounts. Permissionless: anyone can send it.
+ * @param rentReimbursement - The payer stored in the shuttle metadata, receives the rent
+ * @param shuttleEphemeralAta - The shuttle metadata account
+ * @param destinationAta - An existing token account of the shuttle owner (must be the ATA if the owner is off curve)
+ * @param mint - The mint account
+ * @param tokenProgram - Token program used for ATA derivation and token instructions
+ * @returns The recover and close shuttle instruction
+ */
+export async function recoverAndCloseShuttleToOwnerIx(
+  rentReimbursement: Address,
+  shuttleEphemeralAta: Address,
+  destinationAta: Address,
+  mint: Address,
+  tokenProgram: Address = TOKEN_PROGRAM_ID,
+): Promise<Instruction> {
+  const [shuttleAta] = await deriveShuttleAta(shuttleEphemeralAta, mint);
+  const shuttleWalletAta = await deriveShuttleWalletAta(
+    mint,
+    shuttleEphemeralAta,
+    tokenProgram,
+  );
+  const [vault] = await deriveVault(mint);
+  const vaultAta = await deriveVaultAta(mint, vault, tokenProgram);
+
+  return {
+    accounts: [
+      { address: rentReimbursement, role: AccountRole.WRITABLE },
+      { address: shuttleEphemeralAta, role: AccountRole.WRITABLE },
+      { address: shuttleAta, role: AccountRole.WRITABLE },
+      { address: shuttleWalletAta, role: AccountRole.WRITABLE },
+      { address: destinationAta, role: AccountRole.WRITABLE },
+      { address: mint, role: AccountRole.READONLY },
+      { address: vault, role: AccountRole.READONLY },
+      { address: vaultAta, role: AccountRole.WRITABLE },
+      { address: tokenProgram, role: AccountRole.READONLY },
+    ],
+    data: new Uint8Array([32]),
+    programAddress: EPHEMERAL_SPL_TOKEN_PROGRAM_ID,
+  };
+}
+
+/**
  * Withdraw SPL tokens from vault to user destination
  * @param owner - The owner account
  * @param mint - The mint account
