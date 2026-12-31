@@ -1328,6 +1328,50 @@ export function undelegateAndCloseShuttleEphemeralAtaIx(
 }
 
 /**
+ * Recover a shuttle that is back on the base layer but was never merged or
+ * closed. Sends its full balance to the owner's token account and closes the
+ * shuttle accounts. Permissionless: anyone can send it.
+ * @param rentReimbursement - The payer stored in the shuttle metadata, receives the rent
+ * @param shuttleEphemeralAta - The shuttle metadata account
+ * @param destinationAta - An existing token account of the shuttle owner (must be the ATA if the owner is off curve)
+ * @param mint - The mint account
+ * @param tokenProgram - Token program used for ATA derivation and token instructions
+ * @returns The recover and close shuttle instruction
+ */
+export function recoverAndCloseShuttleToOwnerIx(
+  rentReimbursement: PublicKey,
+  shuttleEphemeralAta: PublicKey,
+  destinationAta: PublicKey,
+  mint: PublicKey,
+  tokenProgram: PublicKey = TOKEN_PROGRAM_ID,
+): TransactionInstruction {
+  const [shuttleAta] = deriveShuttleAta(shuttleEphemeralAta, mint);
+  const shuttleWalletAta = deriveShuttleWalletAta(
+    mint,
+    shuttleEphemeralAta,
+    tokenProgram,
+  );
+  const [vault] = deriveVault(mint);
+  const vaultAta = deriveVaultAta(mint, vault, tokenProgram);
+
+  return new TransactionInstruction({
+    programId: EPHEMERAL_SPL_TOKEN_PROGRAM_ID,
+    keys: [
+      { pubkey: rentReimbursement, isSigner: false, isWritable: true },
+      { pubkey: shuttleEphemeralAta, isSigner: false, isWritable: true },
+      { pubkey: shuttleAta, isSigner: false, isWritable: true },
+      { pubkey: shuttleWalletAta, isSigner: false, isWritable: true },
+      { pubkey: destinationAta, isSigner: false, isWritable: true },
+      { pubkey: mint, isSigner: false, isWritable: false },
+      { pubkey: vault, isSigner: false, isWritable: false },
+      { pubkey: vaultAta, isSigner: false, isWritable: true },
+      { pubkey: tokenProgram, isSigner: false, isWritable: false },
+    ],
+    data: Buffer.from([32]),
+  });
+}
+
+/**
  * Withdraw SPL tokens from vault to user destination
  * @param owner - The owner account
  * @param mint - The mint account

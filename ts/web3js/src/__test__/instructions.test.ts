@@ -40,6 +40,7 @@ import {
   deriveRentPda,
   deriveShuttleAta,
   deriveShuttleEphemeralAta,
+  deriveShuttleWalletAta,
   deriveVault,
   deriveVaultAta,
   ensureTransferQueueCrankIx,
@@ -49,6 +50,7 @@ import {
   initRentPdaIx,
   lamportsDelegatedTransferIx,
   processPendingTransferQueueRefillIx,
+  recoverAndCloseShuttleToOwnerIx,
   schedulePrivateTransferIx,
   transferSpl,
   undelegateAndCloseShuttleEphemeralAtaIx,
@@ -2054,6 +2056,77 @@ describe("Exposed Instructions (web3.js)", () => {
       );
       expect(instruction.keys[5].isWritable).toBe(true);
       expect(Array.from(instruction.data)).toEqual([14, 3]);
+    });
+  });
+
+  describe("recoverAndCloseShuttleToOwnerIx (Ephemeral SPL Token Program)", () => {
+    // Accounts of a recovery that landed on devnet:
+    // dArwufxxK28kL8LVrLRN6iRjgLQV626PSBTyWziGrVNs7D2dSRkbiLjWu6A3kdEMtKDsMJSzJh9zGaSQwCPKefi
+    const rentReimbursement = new PublicKey(
+      "4RvdEGaUyChj3AketeBZoY1EotNtPveMFUXL8DVetrAp",
+    );
+    const shuttleEphemeralAta = new PublicKey(
+      "DECEx59oHbyRYXyGTh5WhjVnPBQiwTavTkCDLbszwiKk",
+    );
+    const destinationAta = new PublicKey(
+      "5L3vsDx7xhCTZzjNr3vfa9XyQmdGSCB5e9DKBZ8EFLAf",
+    );
+    const mint = new PublicKey("So11111111111111111111111111111111111111112");
+
+    it("should match the accounts of a landed recovery", () => {
+      const instruction = recoverAndCloseShuttleToOwnerIx(
+        rentReimbursement,
+        shuttleEphemeralAta,
+        destinationAta,
+        mint,
+      );
+
+      expect(
+        instruction.keys.map((key) => [key.pubkey.toBase58(), key.isWritable]),
+      ).toEqual([
+        ["4RvdEGaUyChj3AketeBZoY1EotNtPveMFUXL8DVetrAp", true],
+        ["DECEx59oHbyRYXyGTh5WhjVnPBQiwTavTkCDLbszwiKk", true],
+        ["2fwfq9NVHbvfwzbVo9JZHNvnkp5a317SGDyX5YgjG1Ka", true],
+        ["XnfLxMp4koh8TZwXRNt12gsGYNKEdmMFZXpz3QP5LxD", true],
+        ["5L3vsDx7xhCTZzjNr3vfa9XyQmdGSCB5e9DKBZ8EFLAf", true],
+        ["So11111111111111111111111111111111111111112", false],
+        ["8hJLJSY3xoAhQrT1jmJ3tN94VhcrtVc1iasZEP9aVLA4", false],
+        ["BhaYZFDmbfNWaebASH9J7xw23GLVnQmLyHJqXivvwM3p", true],
+        ["TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA", false],
+      ]);
+      expect(instruction.keys.some((key) => key.isSigner)).toBe(false);
+      expect(instruction.programId.equals(EPHEMERAL_SPL_TOKEN_PROGRAM_ID)).toBe(
+        true,
+      );
+      expect(Array.from(instruction.data)).toEqual([32]);
+    });
+
+    it("should derive the token accounts with the given token program", () => {
+      const tokenProgram = new PublicKey(
+        "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb",
+      );
+      const [vault] = deriveVault(mint);
+      const instruction = recoverAndCloseShuttleToOwnerIx(
+        rentReimbursement,
+        shuttleEphemeralAta,
+        destinationAta,
+        mint,
+        tokenProgram,
+      );
+
+      expect(instruction.keys[3].pubkey.toBase58()).toBe(
+        deriveShuttleWalletAta(
+          mint,
+          shuttleEphemeralAta,
+          tokenProgram,
+        ).toBase58(),
+      );
+      expect(instruction.keys[7].pubkey.toBase58()).toBe(
+        deriveVaultAta(mint, vault, tokenProgram).toBase58(),
+      );
+      expect(instruction.keys[8].pubkey.toBase58()).toBe(
+        tokenProgram.toBase58(),
+      );
     });
   });
 
